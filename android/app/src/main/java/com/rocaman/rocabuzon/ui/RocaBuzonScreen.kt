@@ -1,6 +1,8 @@
 package com.rocaman.rocabuzon.ui
 
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,15 +22,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.rocaman.rocabuzon.R
 import com.rocaman.rocabuzon.data.*
+import java.io.File
 
 private val BgMain = Color(0xFF0D1117)
 private val BgSidebar = Color(0xFF131922)
@@ -55,7 +62,7 @@ fun RocaBuzonScreen(
     snapshot: AppSnapshot,
     pendingPayload: PendingPayload?,
     onDismissPending: () -> Unit,
-    onConfirmSend: (PendingPayload, String?) -> Unit,
+    onConfirmSend: (PendingPayload, String?, String?) -> Unit,
     onPickFiles: () -> Unit,
     onPickFolder: () -> Unit,
     onStageText: (String) -> Unit,
@@ -63,11 +70,16 @@ fun RocaBuzonScreen(
     onSync: () -> Unit,
     onSaveContact: (Contact) -> String?,
     onDeleteContact: (String) -> Unit,
+    onSaveGroup: (DeviceGroup) -> String?,
+    onDeleteGroup: (String) -> Unit,
     onAddDiscovered: (DiscoveredPeer) -> Unit,
     onOpenItem: (QueueItem) -> Unit,
+    onCopyText: (String) -> Unit,
+    onOpenUrl: (String) -> Unit,
     onRetryItem: (String) -> Unit,
     onDeleteItem: (String) -> Unit,
-    onUpdateConfig: (String, String, Boolean) -> Unit
+    onUpdateConfig: (String, String, Boolean, String, String) -> Unit,
+    onForceExit: () -> Unit
 ) {
     var currentTab by remember { mutableIntStateOf(0) } // 0 = Buzón, 1 = Equipos
     var selectedContactId by remember { mutableStateOf<String?>(null) }
@@ -76,7 +88,19 @@ fun RocaBuzonScreen(
     var showMsgDialog by remember { mutableStateOf(false) }
     var showContactDialog by remember { mutableStateOf(false) }
     var editingContact by remember { mutableStateOf<Contact?>(null) }
+    var showGroupDialog by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<DeviceGroup?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showCloseConfirm by remember { mutableStateOf(false) }
+    var viewingPhoto by remember { mutableStateOf<QueueItem?>(null) }
+
+    val pendingOutgoingCount = remember(snapshot.items) {
+        snapshot.items.count { it.direction == ItemDirection.Outgoing && it.status == ItemStatus.Pending }
+    }
+
+    BackHandler(enabled = pendingOutgoingCount > 0) {
+        showCloseConfirm = true
+    }
 
     val selectedContact = remember(selectedContactId, snapshot.contacts) {
         snapshot.contacts.firstOrNull { it.id == selectedContactId }
@@ -118,7 +142,12 @@ fun RocaBuzonScreen(
                                 )
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    if (snapshot.tailscaleIp != null) "P2P Wi-Fi + VPN" else "P2P red local",
+                                    when {
+                                        snapshot.tailscaleIp != null && snapshot.config.hasSecurity() -> "Wi-Fi + VPN · 🔒 Protegido"
+                                        snapshot.tailscaleIp != null -> "P2P Wi-Fi + VPN"
+                                        snapshot.config.hasSecurity() -> "Red local · 🔒 Protegido"
+                                        else -> "P2P red local"
+                                    },
                                     color = AccentEmerald,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
@@ -431,6 +460,9 @@ fun RocaBuzonScreen(
                             ItemCard(
                                 item = item,
                                 onOpen = { onOpenItem(item) },
+                                onViewPhoto = { viewingPhoto = item },
+                                onCopy = { item.messageText?.let(onCopyText) },
+                                onOpenUrl = onOpenUrl,
                                 onRetry = { onRetryItem(item.id) },
                                 onDelete = { onDeleteItem(item.id) }
                             )
@@ -516,6 +548,53 @@ fun RocaBuzonScreen(
                                     color = TextMuted,
                                     fontSize = 13.sp
                                 )
+                            }
+                        }
+                    }
+
+                    item {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("GRUPOS", color = TextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            TextButton(
+                                onClick = {
+                                    editingGroup = null
+                                    showGroupDialog = true
+                                }
+                            ) {
+                                Text("+ Grupo", color = AccentAmber, fontSize = 13.sp)
+                            }
+                        }
+                    }
+
+                    items(snapshot.groups, key = { it.id }) { grp ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(BgCard)
+                                .border(1.dp, BorderCol, RoundedCornerShape(12.dp))
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(iconGlyph(grp.icon), fontSize = 22.sp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(grp.name, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text("${grp.memberIds.size} equipos independientes", color = TextMuted, fontSize = 11.sp)
+                            }
+                            IconButton(onClick = {
+                                editingGroup = grp
+                                showGroupDialog = true
+                            }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Editar grupo", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onDeleteGroup(grp.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Eliminar grupo", tint = AccentRose, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -649,9 +728,51 @@ fun RocaBuzonScreen(
         RecipientPickerDialog(
             payload = pendingPayload,
             contacts = snapshot.contacts,
+            groups = snapshot.groups,
             discovered = snapshot.discovered,
             onDismiss = onDismissPending,
-            onPick = { targetId -> onConfirmSend(pendingPayload, targetId) }
+            onPickContact = { targetId -> onConfirmSend(pendingPayload, targetId, null) },
+            onPickGroup = { groupId -> onConfirmSend(pendingPayload, null, groupId) }
+        )
+    }
+
+    if (showGroupDialog) {
+        GroupDialog(
+            initial = editingGroup,
+            contacts = snapshot.contacts,
+            onDismiss = { showGroupDialog = false },
+            onSave = { grp ->
+                val err = onSaveGroup(grp)
+                if (err == null) showGroupDialog = false
+                err
+            }
+        )
+    }
+
+    if (showCloseConfirm) {
+        AlertDialog(
+            onDismissRequest = { showCloseConfirm = false },
+            containerColor = BgSidebar,
+            title = { Text("¿Seguro que quieres cerrar?", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Tienes $pendingOutgoingCount envío(s) pendiente(s) en cola. Si cierras ahora, no se entregarán hasta que vuelvas a abrir RocaBuzon.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showCloseConfirm = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                ) { Text("Seguir abierto") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showCloseConfirm = false
+                    onForceExit()
+                }) { Text("Cerrar igual", color = AccentRose) }
+            }
         )
     }
 
@@ -668,10 +789,21 @@ fun RocaBuzonScreen(
         )
     }
 
+    if (viewingPhoto != null) {
+        val photoItem = viewingPhoto!!
+        PhotoViewerDialog(
+            item = photoItem,
+            onOpenExternal = { onOpenItem(photoItem) },
+            onDismiss = { viewingPhoto = null }
+        )
+    }
+
     if (showSettingsDialog) {
         var name by remember { mutableStateOf(snapshot.config.deviceName) }
         var icon by remember { mutableStateOf(snapshot.config.icon) }
         var autoSync by remember { mutableStateOf(snapshot.config.autoSync) }
+        var vlan by remember { mutableStateOf(snapshot.config.vlanName) }
+        var pin by remember { mutableStateOf(snapshot.config.networkPin) }
 
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
@@ -683,6 +815,24 @@ fun RocaBuzonScreen(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text("Nombre visible") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = darkFieldColors()
+                    )
+                    OutlinedTextField(
+                        value = vlan,
+                        onValueChange = { vlan = it },
+                        label = { Text("Subred / VLAN (opcional)") },
+                        placeholder = { Text("ej. casa, familia", color = TextMuted) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = darkFieldColors()
+                    )
+                    OutlinedTextField(
+                        value = pin,
+                        onValueChange = { pin = it },
+                        label = { Text("PIN / Contraseña de red (opcional)") },
+                        placeholder = { Text("Vacío = red abierta", color = TextMuted) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = darkFieldColors()
@@ -700,7 +850,7 @@ fun RocaBuzonScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateConfig(name, icon, autoSync)
+                        onUpdateConfig(name, icon, autoSync, vlan, pin)
                         showSettingsDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
@@ -717,6 +867,9 @@ fun RocaBuzonScreen(
 private fun ItemCard(
     item: QueueItem,
     onOpen: () -> Unit,
+    onViewPhoto: () -> Unit,
+    onCopy: () -> Unit,
+    onOpenUrl: (String) -> Unit,
     onRetry: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -725,12 +878,15 @@ private fun ItemCard(
         ItemStatus.Pending, ItemStatus.Transferring -> AccentAmber
         ItemStatus.Failed -> AccentRose
     }
-    val emoji = when (item.direction to item.kind) {
-        ItemDirection.Outgoing to ItemKind.File -> "📤"
-        ItemDirection.Outgoing to ItemKind.Message -> "✉️"
-        ItemDirection.Incoming to ItemKind.File -> "📥"
+    val isImage = item.kind == ItemKind.File && item.filePath != null && isImagePath(item.filePath)
+    val emoji = when {
+        isImage -> "🖼️"
+        item.direction == ItemDirection.Outgoing && item.kind == ItemKind.File -> "📤"
+        item.direction == ItemDirection.Outgoing && item.kind == ItemKind.Message -> "✉️"
+        item.direction == ItemDirection.Incoming && item.kind == ItemKind.File -> "📥"
         else -> "💬"
     }
+    val foundUrl = remember(item.messageText) { item.messageText?.let(::extractFirstUrl) }
 
     Column(
         modifier = Modifier
@@ -766,7 +922,7 @@ private fun ItemCard(
                     .background(badgeColor.copy(alpha = 0.16f))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
-                Text(item.status.label, color = badgeColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Text(item.deliveryBadge(), color = badgeColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
         }
         if (item.kind == ItemKind.Message && !item.messageText.isNullOrBlank()) {
@@ -775,18 +931,35 @@ private fun ItemCard(
                 item.messageText,
                 color = TextSecondary,
                 fontSize = 13.sp,
-                maxLines = 3,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis
             )
         }
         Spacer(Modifier.height(6.dp))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.End
         ) {
+            if (item.kind == ItemKind.Message && !item.messageText.isNullOrBlank()) {
+                TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text("Copiar", color = AccentEmerald, fontSize = 12.sp)
+                }
+                if (foundUrl != null) {
+                    TextButton(onClick = { onOpenUrl(foundUrl) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                        Text("Abrir enlace", color = AccentBlue, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (isImage) {
+                TextButton(onClick = onViewPhoto, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                    Text("Ver foto", color = AccentBlue, fontSize = 12.sp)
+                }
+            }
             if (item.kind == ItemKind.File && item.filePath != null) {
                 TextButton(onClick = onOpen, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                    Text("Abrir", color = AccentBlue, fontSize = 12.sp)
+                    Text("Abrir", color = TextSecondary, fontSize = 12.sp)
                 }
             }
             if (item.status == ItemStatus.Failed) {
@@ -799,6 +972,121 @@ private fun ItemCard(
             }
         }
     }
+}
+
+@Composable
+private fun PhotoViewerDialog(
+    item: QueueItem,
+    onOpenExternal: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val bitmap = remember(item.filePath) {
+        item.filePath?.let { decodeSampledBitmap(it, 1600) }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xF0080B10))
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        item.title,
+                        color = TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${item.peerName} · ${formatBytes(item.sizeBytes)}",
+                        color = TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onOpenExternal) {
+                        Text("Abrir", color = AccentBlue, fontSize = 13.sp)
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = BgCard),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text("Cerrar", color = TextPrimary, fontSize = 13.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(BgMain)
+                    .border(1.dp, BorderCol, RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().padding(8.dp)
+                    )
+                } else {
+                    Text(
+                        "No se pudo cargar la imagen",
+                        color = TextMuted,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun isImagePath(path: String): Boolean {
+    val ext = path.substringAfterLast('.', "").lowercase()
+    return ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+}
+
+private fun extractFirstUrl(text: String): String? {
+    for (raw in text.split(Regex("\\s+"))) {
+        val trimmed = raw.trim('(', ')', '[', ']', '<', '>', '"', '\'', ',', ';').trimEnd('.')
+        val lower = trimmed.lowercase()
+        if ((lower.startsWith("http://") || lower.startsWith("https://")) && trimmed.length > 10) {
+            return trimmed
+        }
+        if (lower.startsWith("www.") && trimmed.length > 7 && trimmed.contains('.')) {
+            return "https://$trimmed"
+        }
+    }
+    return null
+}
+
+private fun decodeSampledBitmap(path: String, maxDim: Int): android.graphics.Bitmap? {
+    val file = File(path)
+    if (!file.exists()) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    var sample = 1
+    while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    return runCatching { BitmapFactory.decodeFile(path, opts) }.getOrNull()
 }
 
 @Composable
@@ -991,9 +1279,11 @@ private fun SendActionTile(
 private fun RecipientPickerDialog(
     payload: PendingPayload,
     contacts: List<Contact>,
+    groups: List<DeviceGroup>,
     discovered: Map<String, DiscoveredPeer>,
     onDismiss: () -> Unit,
-    onPick: (String?) -> Unit
+    onPickContact: (String?) -> Unit,
+    onPickGroup: (String) -> Unit
 ) {
     val summary = when (payload) {
         is PendingPayload.Files -> if (payload.uris.size == 1) "1 archivo seleccionado" else "${payload.uris.size} archivos seleccionados"
@@ -1021,7 +1311,7 @@ private fun RecipientPickerDialog(
                         .clip(RoundedCornerShape(10.dp))
                         .background(BgCard)
                         .border(1.dp, BorderCol, RoundedCornerShape(10.dp))
-                        .clickable { onPick(null) }
+                        .clickable { onPickContact(null) }
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1032,6 +1322,31 @@ private fun RecipientPickerDialog(
                         Text("El primero que se conecte lo recoge", color = TextMuted, fontSize = 11.sp)
                     }
                     Icon(Icons.Default.Send, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                }
+
+                // Groups
+                if (groups.isNotEmpty()) {
+                    Text("GRUPOS", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    groups.forEach { grp ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(BgCard)
+                                .border(1.dp, AccentAmber.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                .clickable { onPickGroup(grp.id) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(iconGlyph(grp.icon), fontSize = 20.sp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(grp.name, color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text("${grp.memberIds.size} destinatarios independientes", color = TextMuted, fontSize = 11.sp)
+                            }
+                            Icon(Icons.Default.Send, contentDescription = null, tint = AccentAmber, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
 
                 // Saved contacts
@@ -1047,7 +1362,7 @@ private fun RecipientPickerDialog(
                             .clip(RoundedCornerShape(10.dp))
                             .background(BgCard)
                             .border(1.dp, if (online) AccentEmerald.copy(alpha = 0.5f) else BorderCol, RoundedCornerShape(10.dp))
-                            .clickable { onPick(contact.id) }
+                            .clickable { onPickContact(contact.id) }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1080,6 +1395,83 @@ private fun RecipientPickerDialog(
             }
         },
         confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancelar", color = TextSecondary) }
+        }
+    )
+}
+
+@Composable
+private fun GroupDialog(
+    initial: DeviceGroup?,
+    contacts: List<Contact>,
+    onDismiss: () -> Unit,
+    onSave: (DeviceGroup) -> String?
+) {
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var icon by remember { mutableStateOf(initial?.icon ?: "family") }
+    var members by remember { mutableStateOf(initial?.memberIds?.toSet() ?: emptySet()) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgSidebar,
+        title = { Text(if (initial != null) "Editar grupo" else "Crear grupo", color = TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Nombre (ej. Familia, PCs Casa)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = darkFieldColors()
+                )
+                Text("Equipos en este grupo", color = TextSecondary, fontSize = 12.sp)
+                contacts.forEach { c ->
+                    val checked = members.contains(c.id)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (checked) Color(0xFF1E3A5F) else BgCard)
+                            .border(1.dp, if (checked) AccentBlue else BorderCol, RoundedCornerShape(8.dp))
+                            .clickable {
+                                members = if (checked) members - c.id else members + c.id
+                            }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = {
+                                members = if (checked) members - c.id else members + c.id
+                            }
+                        )
+                        Text(iconGlyph(c.icon), fontSize = 18.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(c.name, color = TextPrimary, fontSize = 13.sp)
+                    }
+                }
+                if (error != null) {
+                    Text(error!!, color = AccentRose, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val grp = DeviceGroup(
+                        id = initial?.id ?: java.util.UUID.randomUUID().toString(),
+                        name = name,
+                        icon = icon,
+                        memberIds = members.toList()
+                    )
+                    error = onSave(grp)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+            ) { Text("Guardar grupo") }
+        },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Cancelar", color = TextSecondary) }
         }

@@ -117,6 +117,12 @@ pub struct AppConfig {
     pub download_dir: PathBuf,
     pub auto_sync: bool,
     pub idle_background_mode: bool,
+    /// Subred / VLAN lógica (ej. "casa", "oficina"). Vacío = red abierta por defecto.
+    #[serde(default)]
+    pub vlan_name: String,
+    /// PIN o contraseña compartida para cifrar la autenticación de la conexión.
+    #[serde(default)]
+    pub network_pin: String,
 }
 
 impl AppConfig {
@@ -133,8 +139,52 @@ impl AppConfig {
             download_dir,
             auto_sync: true,
             idle_background_mode: true,
+            vlan_name: String::new(),
+            network_pin: String::new(),
         }
     }
+
+    pub fn normalized_vlan(&self) -> String {
+        let v = self.vlan_name.trim().to_lowercase();
+        if v.is_empty() {
+            "default".to_string()
+        } else {
+            v
+        }
+    }
+
+    pub fn has_security(&self) -> bool {
+        !self.network_pin.trim().is_empty() || self.normalized_vlan() != "default"
+    }
+
+    pub fn auth_hash(&self) -> Option<String> {
+        if !self.has_security() {
+            return None;
+        }
+        let payload = format!(
+            "rocabuzon-v1|{}|{}",
+            self.normalized_vlan(),
+            self.network_pin.trim()
+        );
+        Some(crate::store::sha256_bytes(payload.as_bytes()))
+    }
+
+    pub fn matches_auth_hash(&self, remote: Option<&str>) -> bool {
+        match (self.auth_hash(), remote) {
+            (None, None) => true,
+            (Some(local), Some(rem)) => local == rem,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceGroup {
+    pub id: String,
+    pub name: String,
+    pub icon: String,
+    #[serde(default)]
+    pub member_ids: Vec<String>,
 }
 
 pub fn is_tailscale_ip(ip: &str) -> bool {
@@ -254,14 +304,43 @@ pub struct QueueItem {
     pub file_name: Option<String>,
     pub size_bytes: u64,
     pub sha256: Option<String>,
-    /// ID del contacto local o device_id destino/origen (None = cualquiera que abra / broadcast)
+    /// ID del contacto local o device_id destino/origen (None = cualquiera que abra / broadcast o grupo)
     pub peer_id: Option<String>,
     pub peer_name: String,
     pub peer_ip: Option<String>,
+    /// ID del grupo destino si fue enviado a un grupo
+    #[serde(default)]
+    pub group_id: Option<String>,
+    /// IDs de los contactos destino cuando se envía a un grupo (permite entrega individual sin marcar a los demás)
+    #[serde(default)]
+    pub target_contact_ids: Vec<String>,
+    /// device_ids / contact_ids que ya confirmaron ACK para este elemento
+    #[serde(default)]
+    pub delivered_to_ids: Vec<String>,
+    /// Nombres de los equipos que ya lo recibieron
+    #[serde(default)]
+    pub delivered_to_names: Vec<String>,
     pub status: ItemStatus,
     pub created_at: u64,
     pub updated_at: u64,
     pub error: Option<String>,
+}
+
+impl QueueItem {
+    pub fn delivery_badge(&self) -> String {
+        if self.direction == ItemDirection::Outgoing && !self.target_contact_ids.is_empty() {
+            let done = self.delivered_to_ids.len();
+            let total = self.target_contact_ids.len();
+            if done >= total {
+                return format!("Entregado ({done}/{total})");
+            }
+            if done > 0 {
+                return format!("Parcial ({done}/{total})");
+            }
+            return format!("En cola (0/{total})");
+        }
+        self.status.label().to_string()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -301,6 +380,7 @@ impl StatusFilter {
 pub struct AppSnapshot {
     pub config: AppConfig,
     pub contacts: Vec<Contact>,
+    pub groups: Vec<DeviceGroup>,
     pub items: Vec<QueueItem>,
     pub discovered: HashMap<String, DiscoveredPeer>,
     pub local_ip: String,
@@ -321,20 +401,28 @@ pub enum WireRequest {
         tcp_port: u16,
         #[serde(default)]
         tailscale_ip: Option<String>,
+        #[serde(default)]
+        auth_hash: Option<String>,
     },
     ListPending {
         for_device_id: String,
         for_ip: String,
         #[serde(default)]
         for_ips: Vec<String>,
+        #[serde(default)]
+        auth_hash: Option<String>,
     },
     Download {
         item_id: String,
+        #[serde(default)]
+        auth_hash: Option<String>,
     },
     Ack {
         item_id: String,
         receiver_device_id: String,
         receiver_name: String,
+        #[serde(default)]
+        auth_hash: Option<String>,
     },
 }
 
@@ -349,6 +437,8 @@ pub enum WireResponse {
         tcp_port: u16,
         #[serde(default)]
         tailscale_ip: Option<String>,
+        #[serde(default)]
+        auth_hash: Option<String>,
     },
     PendingList {
         items: Vec<PendingOffer>,
@@ -388,6 +478,8 @@ pub struct DiscoveryBeacon {
     pub tcp_port: u16,
     #[serde(default)]
     pub tailscale_ip: Option<String>,
+    #[serde(default)]
+    pub auth_hash: Option<String>,
 }
 
 #[derive(Debug, Clone)]

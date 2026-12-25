@@ -1,6 +1,6 @@
 use crate::model::{
-    AppConfig, AppSnapshot, Contact, DiscoveredPeer, ItemDirection, ItemKind, ItemStatus,
-    NetCommand, QueueItem, now_unix,
+    AppConfig, AppSnapshot, Contact, DeviceGroup, DiscoveredPeer, ItemDirection, ItemKind,
+    ItemStatus, NetCommand, QueueItem, now_unix,
 };
 use crate::store::{LocalStore, sha256_bytes, sha256_file};
 use anyhow::{Context, Result};
@@ -23,6 +23,7 @@ impl SharedCore {
         let store = LocalStore::open_default()?;
         let config = store.load_config()?;
         let contacts = store.load_contacts()?;
+        let groups = store.load_groups().unwrap_or_default();
         let mut items = store.load_queue()?;
         // Reset any interrupted transfers back to Pending on startup.
         let mut changed = false;
@@ -45,6 +46,7 @@ impl SharedCore {
         let snapshot = AppSnapshot {
             config,
             contacts,
+            groups,
             items,
             discovered: Default::default(),
             local_ip,
@@ -70,6 +72,19 @@ impl SharedCore {
     }
 
     pub fn enqueue_file(&self, path: PathBuf, target_contact_id: Option<String>) -> Result<QueueItem> {
+        self.enqueue_file_for_target(path, target_contact_id, None)
+    }
+
+    pub fn enqueue_file_to_group(&self, path: PathBuf, group_id: String) -> Result<QueueItem> {
+        self.enqueue_file_for_target(path, None, Some(group_id))
+    }
+
+    fn enqueue_file_for_target(
+        &self,
+        path: PathBuf,
+        target_contact_id: Option<String>,
+        group_id: Option<String>,
+    ) -> Result<QueueItem> {
         let (hash, size_bytes) = sha256_file(&path)
             .with_context(|| format!("No se pudo leer el archivo {}", path.display()))?;
         let file_name = path
@@ -80,7 +95,13 @@ impl SharedCore {
 
         let now = now_unix();
         let mut g = self.inner.lock().unwrap();
-        let (peer_id, peer_name, peer_ip) = resolve_target(&g.snapshot.contacts, target_contact_id);
+        let (peer_id, peer_name, peer_ip, resolved_group_id, target_contact_ids) =
+            resolve_target_or_group(
+                &g.snapshot.contacts,
+                &g.snapshot.groups,
+                target_contact_id,
+                group_id,
+            );
         let item = QueueItem {
             id: uuid::Uuid::new_v4().to_string(),
             direction: ItemDirection::Outgoing,
@@ -94,6 +115,10 @@ impl SharedCore {
             peer_id,
             peer_name: peer_name.clone(),
             peer_ip,
+            group_id: resolved_group_id,
+            target_contact_ids,
+            delivered_to_ids: Vec::new(),
+            delivered_to_names: Vec::new(),
             status: ItemStatus::Pending,
             created_at: now,
             updated_at: now,
@@ -113,6 +138,19 @@ impl SharedCore {
         text: String,
         target_contact_id: Option<String>,
     ) -> Result<QueueItem> {
+        self.enqueue_message_for_target(text, target_contact_id, None)
+    }
+
+    pub fn enqueue_message_to_group(&self, text: String, group_id: String) -> Result<QueueItem> {
+        self.enqueue_message_for_target(text, None, Some(group_id))
+    }
+
+    fn enqueue_message_for_target(
+        &self,
+        text: String,
+        target_contact_id: Option<String>,
+        group_id: Option<String>,
+    ) -> Result<QueueItem> {
         let trimmed = text.trim().to_string();
         if trimmed.is_empty() {
             anyhow::bail!("El mensaje no puede estar vacío");
@@ -124,7 +162,13 @@ impl SharedCore {
         let now = now_unix();
 
         let mut g = self.inner.lock().unwrap();
-        let (peer_id, peer_name, peer_ip) = resolve_target(&g.snapshot.contacts, target_contact_id);
+        let (peer_id, peer_name, peer_ip, resolved_group_id, target_contact_ids) =
+            resolve_target_or_group(
+                &g.snapshot.contacts,
+                &g.snapshot.groups,
+                target_contact_id,
+                group_id,
+            );
         let item = QueueItem {
             id: uuid::Uuid::new_v4().to_string(),
             direction: ItemDirection::Outgoing,
@@ -138,6 +182,10 @@ impl SharedCore {
             peer_id,
             peer_name: peer_name.clone(),
             peer_ip,
+            group_id: resolved_group_id,
+            target_contact_ids,
+            delivered_to_ids: Vec::new(),
+            delivered_to_names: Vec::new(),
             status: ItemStatus::Pending,
             created_at: now,
             updated_at: now,
@@ -220,8 +268,43 @@ impl SharedCore {
     pub fn delete_contact(&self, contact_id: &str) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         g.snapshot.contacts.retain(|c| c.id != contact_id);
+        for grp in &mut g.snapshot.groups {
+            grp.member_ids.retain(|id| id != contact_id);
+        }
         g.store.save_contacts(&g.snapshot.contacts)?;
+        g.store.save_groups(&g.snapshot.groups)?;
         g.snapshot.last_event = Some("Contacto eliminado".to_string());
+        Ok(())
+    }
+
+    pub fn save_group(&self, mut group: DeviceGroup) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        group.name = group.name.trim().to_string();
+        if group.name.is_empty() {
+            anyhow::bail!("El nombre del grupo es obligatorio");
+        }
+        if group.member_ids.is_empty() {
+            anyhow::bail!("Selecciona al menos un equipo para el grupo");
+        }
+        if let Some(existing) = g.snapshot.groups.iter_mut().find(|x| x.id == group.id) {
+            *existing = group.clone();
+        } else {
+            g.snapshot.groups.push(group.clone());
+        }
+        g.snapshot.last_event = Some(format!(
+            "Grupo guardado: {} ({} equipos)",
+            group.name,
+            group.member_ids.len()
+        ));
+        g.store.save_groups(&g.snapshot.groups)?;
+        Ok(())
+    }
+
+    pub fn delete_group(&self, group_id: &str) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        g.snapshot.groups.retain(|x| x.id != group_id);
+        g.store.save_groups(&g.snapshot.groups)?;
+        g.snapshot.last_event = Some("Grupo eliminado".to_string());
         Ok(())
     }
 
@@ -291,18 +374,37 @@ impl SharedCore {
     }
 }
 
-fn resolve_target(
+fn resolve_target_or_group(
     contacts: &[Contact],
+    groups: &[DeviceGroup],
     target_contact_id: Option<String>,
-) -> (Option<String>, String, Option<String>) {
+    group_id: Option<String>,
+) -> (Option<String>, String, Option<String>, Option<String>, Vec<String>) {
+    if let Some(gid) = group_id {
+        if let Some(grp) = groups.iter().find(|x| x.id == gid) {
+            let valid_members: Vec<String> = grp
+                .member_ids
+                .iter()
+                .filter(|mid| contacts.iter().any(|c| &c.id == *mid))
+                .cloned()
+                .collect();
+            return (
+                None,
+                format!("Grupo: {}", grp.name),
+                None,
+                Some(grp.id.clone()),
+                valid_members,
+            );
+        }
+    }
     if let Some(id) = target_contact_id {
         if let Some(c) = contacts.iter().find(|c| c.id == id) {
             let primary = c.primary_ip();
             let peer_ip = (!primary.is_empty()).then(|| primary.to_string());
-            return (Some(c.id.clone()), c.name.clone(), peer_ip);
+            return (Some(c.id.clone()), c.name.clone(), peer_ip, None, Vec::new());
         }
     }
-    (None, "Cualquier equipo".to_string(), None)
+    (None, "Cualquier equipo".to_string(), None, None, Vec::new())
 }
 
 fn first_line_preview(text: &str, max_chars: usize) -> String {

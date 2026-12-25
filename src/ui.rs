@@ -1,12 +1,12 @@
 use crate::model::{
-    AppSnapshot, Contact, ICON_PRESETS, ItemDirection, ItemKind, ItemStatus, NetEvent, QueueItem,
-    StatusFilter, format_bytes, format_relative_time, icon_glyph, now_unix,
+    AppSnapshot, Contact, DeviceGroup, ICON_PRESETS, ItemDirection, ItemKind, ItemStatus, NetEvent,
+    QueueItem, StatusFilter, format_bytes, format_relative_time, icon_glyph, now_unix,
 };
 use crate::state::SharedCore;
 use gpui::{
-    App, Context, ExternalPaths, FocusHandle, Focusable, Image, ImageFormat, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, img, prelude::FluentBuilder, px, rgb,
+    App, ClipboardItem, Context, ExternalPaths, FocusHandle, Focusable, Image, ImageFormat,
+    InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px, rgb,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -39,8 +39,11 @@ enum ActiveField {
     ContactTailscaleIp,
     ContactPort,
     ContactNotes,
+    GroupName,
     MessageText,
     SettingsName,
+    SettingsVlan,
+    SettingsPin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,9 +56,16 @@ enum PendingPayload {
 enum ModalKind {
     None,
     ContactForm { editing_id: Option<String> },
+    GroupForm { editing_id: Option<String> },
     MessageForm,
     RecipientPicker,
     SettingsForm,
+    ConfirmClose,
+    PhotoViewer {
+        title: String,
+        path: PathBuf,
+        size_bytes: u64,
+    },
 }
 
 pub struct RocaBuzonApp {
@@ -91,6 +101,19 @@ pub struct RocaBuzonApp {
     cfg_icon: String,
     cfg_download_dir: PathBuf,
     cfg_auto_sync: bool,
+    cfg_vlan_name: String,
+    cfg_network_pin: String,
+
+    // Group form state
+    grp_name: String,
+    grp_icon: String,
+    grp_member_ids: Vec<String>,
+
+    // Close confirmation bypass flag
+    force_close: bool,
+
+    // In-app photo viewer cache
+    preview_image: Option<Arc<Image>>,
 }
 
 impl Focusable for RocaBuzonApp {
@@ -161,12 +184,57 @@ impl RocaBuzonApp {
             cfg_icon: cfg.icon,
             cfg_download_dir: cfg.download_dir,
             cfg_auto_sync: cfg.auto_sync,
+            cfg_vlan_name: cfg.vlan_name,
+            cfg_network_pin: cfg.network_pin,
+            grp_name: String::new(),
+            grp_icon: "family".to_string(),
+            grp_member_ids: Vec::new(),
+            force_close: false,
+            preview_image: None,
         }
+    }
+
+    pub fn handle_close_request(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.force_close {
+            return true;
+        }
+        let pending = self.core.pending_outgoing_count();
+        if pending > 0 {
+            self.modal = ModalKind::ConfirmClose;
+            self.active_field = None;
+            cx.notify();
+            return false;
+        }
+        true
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.snapshot = self.core.snapshot();
         cx.notify();
+    }
+
+    fn open_photo_viewer(&mut self, title: String, path: PathBuf, size_bytes: u64, cx: &mut Context<Self>) {
+        let Some(fmt) = image_format_for_path(&path) else {
+            open_in_file_manager(&path);
+            return;
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                self.preview_image = Some(Arc::new(Image::from_bytes(fmt, bytes)));
+                self.modal = ModalKind::PhotoViewer {
+                    title,
+                    path,
+                    size_bytes,
+                };
+                self.active_field = None;
+                cx.notify();
+            }
+            Err(e) => {
+                self.core
+                    .set_event(format!("No se pudo abrir la foto: {e}"));
+                self.refresh(cx);
+            }
+        }
     }
 
     fn is_contact_online(&self, contact: &Contact) -> bool {
@@ -236,11 +304,62 @@ impl RocaBuzonApp {
         self.cfg_icon = cfg.icon;
         self.cfg_download_dir = cfg.download_dir;
         self.cfg_auto_sync = cfg.auto_sync;
+        self.cfg_vlan_name = cfg.vlan_name;
+        self.cfg_network_pin = cfg.network_pin;
         self.form_error = None;
         self.modal = ModalKind::SettingsForm;
         self.active_field = Some(ActiveField::SettingsName);
         self.focus_handle.focus(window, cx);
         cx.notify();
+    }
+
+    fn open_add_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal = ModalKind::GroupForm { editing_id: None };
+        self.grp_name.clear();
+        self.grp_icon = "family".to_string();
+        self.grp_member_ids.clear();
+        self.form_error = None;
+        self.active_field = Some(ActiveField::GroupName);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn open_edit_group(&mut self, group: DeviceGroup, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal = ModalKind::GroupForm {
+            editing_id: Some(group.id),
+        };
+        self.grp_name = group.name;
+        self.grp_icon = group.icon;
+        self.grp_member_ids = group.member_ids;
+        self.form_error = None;
+        self.active_field = Some(ActiveField::GroupName);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn submit_group(&mut self, cx: &mut Context<Self>) {
+        let editing_id = match &self.modal {
+            ModalKind::GroupForm { editing_id } => editing_id.clone(),
+            _ => None,
+        };
+        let group = DeviceGroup {
+            id: editing_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            name: self.grp_name.clone(),
+            icon: self.grp_icon.clone(),
+            member_ids: self.grp_member_ids.clone(),
+        };
+        match self.core.save_group(group) {
+            Ok(()) => {
+                self.modal = ModalKind::None;
+                self.active_field = None;
+                self.form_error = None;
+                self.refresh(cx);
+            }
+            Err(e) => {
+                self.form_error = Some(e.to_string());
+                cx.notify();
+            }
+        }
     }
 
     fn submit_contact(&mut self, cx: &mut Context<Self>) {
@@ -299,6 +418,15 @@ impl RocaBuzonApp {
     }
 
     fn confirm_pending_send(&mut self, target_id: Option<String>, cx: &mut Context<Self>) {
+        self.confirm_pending_send_ex(target_id, None, cx);
+    }
+
+    fn confirm_pending_send_ex(
+        &mut self,
+        target_id: Option<String>,
+        group_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(payload) = self.pending_payload.take() else {
             self.modal = ModalKind::None;
             cx.notify();
@@ -308,7 +436,12 @@ impl RocaBuzonApp {
             PendingPayload::Files(paths) => {
                 let mut count = 0usize;
                 for path in paths {
-                    if self.core.enqueue_file(path, target_id.clone()).is_ok() {
+                    let res = if let Some(gid) = &group_id {
+                        self.core.enqueue_file_to_group(path, gid.clone())
+                    } else {
+                        self.core.enqueue_file(path, target_id.clone())
+                    };
+                    if res.is_ok() {
                         count += 1;
                     }
                 }
@@ -318,7 +451,11 @@ impl RocaBuzonApp {
                 }
             }
             PendingPayload::Text(text) => {
-                let _ = self.core.enqueue_message(text, target_id);
+                if let Some(gid) = group_id {
+                    let _ = self.core.enqueue_message_to_group(text, gid);
+                } else {
+                    let _ = self.core.enqueue_message(text, target_id);
+                }
             }
         }
         self.modal = ModalKind::None;
@@ -426,6 +563,8 @@ impl RocaBuzonApp {
         cfg.icon = self.cfg_icon.clone();
         cfg.download_dir = self.cfg_download_dir.clone();
         cfg.auto_sync = self.cfg_auto_sync;
+        cfg.vlan_name = self.cfg_vlan_name.trim().to_string();
+        cfg.network_pin = self.cfg_network_pin.trim().to_string();
         match self.core.update_config(cfg) {
             Ok(()) => {
                 self.modal = ModalKind::None;
@@ -604,7 +743,10 @@ impl RocaBuzonApp {
                     self.msg_text.push('\n');
                     cx.notify();
                 }
-                ActiveField::SettingsName => self.submit_settings(cx),
+                ActiveField::SettingsName
+                | ActiveField::SettingsVlan
+                | ActiveField::SettingsPin => self.submit_settings(cx),
+                ActiveField::GroupName => self.submit_group(cx),
                 ActiveField::Search => {}
             },
             "tab" => {
@@ -614,6 +756,9 @@ impl RocaBuzonApp {
                     ActiveField::ContactTailscaleIp => Some(ActiveField::ContactPort),
                     ActiveField::ContactPort => Some(ActiveField::ContactNotes),
                     ActiveField::ContactNotes => Some(ActiveField::ContactName),
+                    ActiveField::SettingsName => Some(ActiveField::SettingsVlan),
+                    ActiveField::SettingsVlan => Some(ActiveField::SettingsPin),
+                    ActiveField::SettingsPin => Some(ActiveField::SettingsName),
                     other => Some(other),
                 };
                 cx.notify();
@@ -644,8 +789,11 @@ impl RocaBuzonApp {
             ActiveField::ContactTailscaleIp => self.form_tailscale_ip.push_str(text),
             ActiveField::ContactPort => self.form_port.push_str(text),
             ActiveField::ContactNotes => self.form_notes.push_str(text),
+            ActiveField::GroupName => self.grp_name.push_str(text),
             ActiveField::MessageText => self.msg_text.push_str(text),
             ActiveField::SettingsName => self.cfg_name.push_str(text),
+            ActiveField::SettingsVlan => self.cfg_vlan_name.push_str(text),
+            ActiveField::SettingsPin => self.cfg_network_pin.push_str(text),
         }
     }
 
@@ -669,11 +817,20 @@ impl RocaBuzonApp {
             ActiveField::ContactNotes => {
                 self.form_notes.pop();
             }
+            ActiveField::GroupName => {
+                self.grp_name.pop();
+            }
             ActiveField::MessageText => {
                 self.msg_text.pop();
             }
             ActiveField::SettingsName => {
                 self.cfg_name.pop();
+            }
+            ActiveField::SettingsVlan => {
+                self.cfg_vlan_name.pop();
+            }
+            ActiveField::SettingsPin => {
+                self.cfg_network_pin.pop();
             }
         }
     }
@@ -794,10 +951,14 @@ impl RocaBuzonApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(ACCENT_EMERALD))
-                                            .child(if self.snapshot.tailscale_ip.is_some() {
-                                                "● P2P Wi-Fi + VPN"
-                                            } else {
-                                                "● P2P red local"
+                                            .child(match (
+                                                self.snapshot.tailscale_ip.is_some(),
+                                                self.snapshot.config.has_security(),
+                                            ) {
+                                                (true, true) => "● Wi-Fi + VPN · 🔒 Protegido",
+                                                (true, false) => "● P2P Wi-Fi + VPN",
+                                                (false, true) => "● Red local · 🔒 Protegido",
+                                                (false, false) => "● P2P red local",
                                             }),
                                     ),
                             ),
@@ -1111,6 +1272,122 @@ impl RocaBuzonApp {
                                 .child("Guarda la IP de un equipo (ej. \"Ordenador de mi hermana\") con su nombre e icono."),
                         )
                     })
+                    // Groups section
+                    .child(
+                        div()
+                            .pt_4()
+                            .pb_1()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("GRUPOS"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-add-group")
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_add_group(window, cx);
+                                    }))
+                                    .child("+ Grupo"),
+                            ),
+                    )
+                    .children(self.snapshot.groups.iter().map(|group| {
+                        let g_edit = group.clone();
+                        let g_del_id = group.id.clone();
+                        div()
+                            .id(SharedString::from(format!("grp-{}", group.id)))
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().text_sm().child(icon_glyph(&group.icon)))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(group.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(format!("{} equipos", group.member_ids.len())),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("grp-edit-{}", group.id)))
+                                            .px_1()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .cursor_pointer()
+                                            .hover(|s| {
+                                                s.bg(rgb(0x2e3b52)).text_color(rgb(TEXT_PRIMARY))
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_edit_group(g_edit.clone(), window, cx);
+                                            }))
+                                            .child("✎"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("grp-del-{}", group.id)))
+                                            .px_1()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .cursor_pointer()
+                                            .hover(|s| {
+                                                s.bg(rgb(0x4a1d28)).text_color(rgb(ACCENT_ROSE))
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let _ = this.core.delete_group(&g_del_id);
+                                                this.refresh(cx);
+                                            }))
+                                            .child("×"),
+                                    ),
+                            )
+                    }))
                     .when(!unsaved_peers.is_empty(), |this| {
                         this.child(
                             div()
@@ -1610,6 +1887,13 @@ impl RocaBuzonApp {
             .file_path
             .clone()
             .unwrap_or_else(|| self.snapshot.config.download_dir.clone());
+        let is_image_file = item.kind == ItemKind::File
+            && item.file_path.as_ref().is_some_and(|p| p.is_file() && is_image_path(p));
+        let msg_text_for_copy = item.message_text.clone();
+        let msg_url = msg_text_for_copy.as_deref().and_then(extract_first_url);
+        let photo_title = item.title.clone();
+        let photo_path = open_path.clone();
+        let photo_size = item.size_bytes;
         let id_retry = item.id.clone();
         let id_del = item.id.clone();
 
@@ -1680,8 +1964,70 @@ impl RocaBuzonApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(status_fg))
-                            .child(item.status.label()),
+                            .child(item.delivery_badge()),
                     )
+                    .when_some(msg_text_for_copy, |this, text| {
+                        let url_opt = msg_url.clone();
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("copy-{}", item.id)))
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x253042))
+                                .text_xs()
+                                .text_color(rgb(ACCENT_EMERALD))
+                                .cursor_pointer()
+                                .whitespace_nowrap()
+                                .hover(|s| s.bg(rgb(0x314059)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                    this.core.set_event("Texto copiado al portapapeles");
+                                    this.refresh(cx);
+                                }))
+                                .child("Copiar"),
+                        )
+                        .when_some(url_opt, |this, url| {
+                            this.child(
+                                div()
+                                    .id(SharedString::from(format!("url-{}", item.id)))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(0x1e3a5f))
+                                    .text_xs()
+                                    .text_color(rgb(0x60a5fa))
+                                    .cursor_pointer()
+                                    .whitespace_nowrap()
+                                    .hover(|s| s.bg(rgb(0x284d7d)))
+                                    .on_click(move |_, _, _| {
+                                        open_url_in_browser(&url);
+                                    })
+                                    .child("Abrir enlace"),
+                            )
+                        })
+                    })
+                    .when(is_image_file, |this| {
+                        let t = photo_title.clone();
+                        let p = photo_path.clone();
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("view-{}", item.id)))
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x1e3a5f))
+                                .text_xs()
+                                .text_color(rgb(0x60a5fa))
+                                .cursor_pointer()
+                                .whitespace_nowrap()
+                                .hover(|s| s.bg(rgb(0x284d7d)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_photo_viewer(t.clone(), p.clone(), photo_size, cx);
+                                }))
+                                .child("Ver foto"),
+                        )
+                    })
                     .when(item.kind == ItemKind::File, |this| {
                         let p = open_path.clone();
                         this.child(
@@ -1899,6 +2245,7 @@ impl RocaBuzonApp {
                     None => String::new(),
                 };
 
+                let group_rows: Vec<_> = self.snapshot.groups.clone();
                 let contact_rows: Vec<_> = self
                     .snapshot
                     .contacts
@@ -1968,6 +2315,72 @@ impl RocaBuzonApp {
                                         .child("Enviar →"),
                                 ),
                         )
+                        .when(!group_rows.is_empty(), |this| {
+                            this.child(
+                                div()
+                                    .pt_1()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("GRUPOS"),
+                            )
+                            .children(group_rows.into_iter().map(|grp| {
+                                let gid = grp.id.clone();
+                                div()
+                                    .id(SharedString::from(format!("pick-grp-{}", grp.id)))
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(ACCENT_AMBER))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.confirm_pending_send_ex(None, Some(gid.clone()), cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2p5()
+                                            .child(div().text_base().child(icon_glyph(&grp.icon)))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_weight(
+                                                                gpui::FontWeight::SEMIBOLD,
+                                                            )
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(grp.name.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .child(format!(
+                                                                "{} destinatarios independientes",
+                                                                grp.member_ids.len()
+                                                            )),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(ACCENT_AMBER))
+                                            .child("Enviar grupo →"),
+                                    )
+                            }))
+                        })
                         .children(contact_rows.into_iter().map(|(c, online)| {
                             let cid = c.id.clone();
                             let addr = match (c.ip.trim().is_empty(), c.normalized_tailscale_ip()) {
@@ -2120,6 +2533,20 @@ impl RocaBuzonApp {
                                         ),
                                 ),
                         )
+                        .child(self.form_input(
+                            "Subred / VLAN (nombre de sala · opcional)",
+                            &self.cfg_vlan_name,
+                            "ej. casa, familia, oficina",
+                            ActiveField::SettingsVlan,
+                            cx,
+                        ))
+                        .child(self.form_input(
+                            "PIN / Contraseña de seguridad (opcional)",
+                            &self.cfg_network_pin,
+                            "Deja vacío para red abierta",
+                            ActiveField::SettingsPin,
+                            cx,
+                        ))
                         .child(
                             div()
                                 .id("toggle-autosync")
@@ -2174,6 +2601,324 @@ impl RocaBuzonApp {
                         ),
                 )
                 .into_any_element(),
+            ModalKind::GroupForm { editing_id } => {
+                let title = if editing_id.is_some() {
+                    "Editar grupo"
+                } else {
+                    "Crear grupo de destinatarios"
+                };
+                let contacts = self.snapshot.contacts.clone();
+                self.modal_shell(
+                    title,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(self.form_input(
+                            "Nombre del grupo (ej. Familia, PCs Casa)",
+                            &self.grp_name,
+                            "Familia",
+                            ActiveField::GroupName,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("Equipos en este grupo"),
+                                )
+                                .children(contacts.into_iter().map(|c| {
+                                    let cid = c.id.clone();
+                                    let checked = self.grp_member_ids.contains(&c.id);
+                                    div()
+                                        .id(SharedString::from(format!("grp-mem-{}", c.id)))
+                                        .px_3()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(if checked { 0x1e3a5f } else { BG_CARD }))
+                                        .border_1()
+                                        .border_color(rgb(if checked {
+                                            ACCENT_BLUE
+                                        } else {
+                                            BORDER
+                                        }))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(pos) = this
+                                                .grp_member_ids
+                                                .iter()
+                                                .position(|x| x == &cid)
+                                            {
+                                                this.grp_member_ids.remove(pos);
+                                            } else {
+                                                this.grp_member_ids.push(cid.clone());
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(rgb(if checked {
+                                                    ACCENT_EMERALD
+                                                } else {
+                                                    TEXT_MUTED
+                                                }))
+                                                .child(if checked { "☑" } else { "☐" }),
+                                        )
+                                        .child(div().text_sm().child(icon_glyph(&c.icon)))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(c.name),
+                                        )
+                                })),
+                        )
+                        .when_some(self.form_error.clone(), |this, err| {
+                            this.child(div().text_xs().text_color(rgb(ACCENT_ROSE)).child(err))
+                        })
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(self.btn_secondary("Cancelar", cx))
+                                .child(
+                                    div()
+                                        .id("btn-save-group")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.submit_group(cx);
+                                        }))
+                                        .child("Guardar grupo"),
+                                ),
+                        ),
+                )
+                .into_any_element()
+            }
+            ModalKind::ConfirmClose => {
+                let pending = self.core.pending_outgoing_count();
+                self.modal_shell(
+                    "¿Seguro que quieres cerrar?",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child(format!(
+                                    "Tienes {pending} envío(s) pendiente(s) en cola. Si cierras ahora, no se entregarán hasta que vuelvas a abrir RocaBuzon."
+                                )),
+                        )
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id("btn-stay-open")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.modal = ModalKind::None;
+                                            cx.notify();
+                                        }))
+                                        .child("Seguir abierto"),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-force-close")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(0x4a1d28))
+                                        .border_1()
+                                        .border_color(rgb(ACCENT_ROSE))
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(ACCENT_ROSE))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, window, _cx| {
+                                            this.force_close = true;
+                                            window.remove_window();
+                                        }))
+                                        .child("Cerrar igual"),
+                                ),
+                        ),
+                )
+                .into_any_element()
+            }
+            ModalKind::PhotoViewer {
+                title,
+                path,
+                size_bytes,
+            } => {
+                let title = title.clone();
+                let path_ext = path.clone();
+                let path_dir = path.clone();
+                let size_lbl = format_bytes(*size_bytes);
+                let img_opt = self.preview_image.clone();
+
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h_full()
+                    .bg(gpui::rgba(0x000000d8))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_6()
+                    .child(
+                        div()
+                            .w_full()
+                            .h_full()
+                            .max_w(px(960.0))
+                            .max_h(px(680.0))
+                            .p_4()
+                            .rounded_xl()
+                            .bg(rgb(BG_MODAL))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .child(title),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(size_lbl),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .flex_shrink_0()
+                                            .child(
+                                                div()
+                                                    .id("btn-photo-external")
+                                                    .px_3()
+                                                    .py_1p5()
+                                                    .rounded_md()
+                                                    .bg(rgb(0x253042))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgb(0x314059)))
+                                                    .on_click(move |_, _, _| {
+                                                        open_path_default(&path_ext);
+                                                    })
+                                                    .child("Abrir externa"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-photo-folder")
+                                                    .px_3()
+                                                    .py_1p5()
+                                                    .rounded_md()
+                                                    .bg(rgb(0x253042))
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgb(0x314059)))
+                                                    .on_click(move |_, _, _| {
+                                                        open_in_file_manager(&path_dir);
+                                                    })
+                                                    .child("Carpeta"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-photo-close")
+                                                    .px_3()
+                                                    .py_1p5()
+                                                    .rounded_md()
+                                                    .bg(rgb(ACCENT_BLUE))
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(0xffffff))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.modal = ModalKind::None;
+                                                        this.preview_image = None;
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Cerrar"),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .w_full()
+                                    .rounded_lg()
+                                    .bg(rgb(BG_MAIN))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .overflow_hidden()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .p_2()
+                                    .when_some(img_opt, |this, image| {
+                                        this.child(
+                                            img(image)
+                                                .w_full()
+                                                .h_full()
+                                                .object_fit(ObjectFit::Contain),
+                                        )
+                                    }),
+                            ),
+                    )
+                    .into_any_element()
+            }
         }
     }
 
@@ -2363,5 +3108,89 @@ fn open_in_file_manager(path: &PathBuf) {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = path;
+    }
+}
+
+fn open_path_default(path: &PathBuf) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(path).spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+    }
+}
+
+fn open_url_in_browser(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer").arg(url).spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = url;
+    }
+}
+
+fn is_image_path(path: &std::path::Path) -> bool {
+    image_format_for_path(path).is_some()
+}
+
+fn image_format_for_path(path: &std::path::Path) -> Option<ImageFormat> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some(ImageFormat::Png),
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "webp" => Some(ImageFormat::Webp),
+        "gif" => Some(ImageFormat::Gif),
+        "bmp" => Some(ImageFormat::Bmp),
+        _ => None,
+    }
+}
+
+fn extract_first_url(text: &str) -> Option<String> {
+    for raw in text.split_whitespace() {
+        let trimmed = raw.trim_matches(|c: char| {
+            matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | ';')
+        });
+        let trimmed = trimmed.trim_end_matches('.');
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            if trimmed.len() > 10 {
+                return Some(trimmed.to_string());
+            }
+        } else if lower.starts_with("www.") && trimmed.len() > 7 && trimmed.contains('.') {
+            return Some(format!("https://{trimmed}"));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn detects_urls_in_messages() {
+        assert_eq!(
+            extract_first_url("Mira esto https://github.com/RocamanMC/RocaBuzon."),
+            Some("https://github.com/RocamanMC/RocaBuzon".to_string())
+        );
+        assert_eq!(
+            extract_first_url("entra en www.ejemplo.com!"),
+            Some("https://www.ejemplo.com!".to_string())
+        );
+        assert_eq!(extract_first_url("hola que tal"), None);
+    }
+
+    #[test]
+    fn detects_supported_image_extensions() {
+        assert!(is_image_path(Path::new("foto.JPG")));
+        assert!(is_image_path(Path::new("captura.png")));
+        assert!(is_image_path(Path::new("anim.gif")));
+        assert!(!is_image_path(Path::new("archivo.zip")));
+        assert!(!is_image_path(Path::new("nota.txt")));
     }
 }

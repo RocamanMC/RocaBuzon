@@ -48,6 +48,8 @@
 - **Flujo estilo LocalSend:** primero eliges **Archivo**, **Carpeta** (se comprime automáticamente a `.zip`), **Texto** o **Pegar**, y luego eliges a qué equipo enviárselo.
 - **Drag & Drop en Windows:** arrastra archivos o carpetas directamente sobre la ventana de RocaBuzon.
 - **Compartir desde Android:** usa **Compartir → RocaBuzon** desde Galería, Chrome, WhatsApp o cualquier app.
+- **Copiar texto, abrir enlaces y visor de fotos:** botón **Copiar** en mensajes, **Abrir enlace** automático para URLs y **Ver foto** integrado para imágenes (`PNG`, `JPG`, `WEBP`, `GIF`, `BMP`).
+- **Grupos y seguridad (VLAN + PIN):** agrupa destinatarios con entrega independiente por persona, protege tu red con Subred/VLAN + PIN (hash SHA-256) y aviso al cerrar si hay envíos pendientes.
 - **Personalización:** 24 iconos diferentes, nombres personalizados y filtros por dispositivo y estado.
 - **Integridad y bajo consumo:** streaming TCP (`42778`) con verificación **SHA-256** y confirmación **ACK**.
 

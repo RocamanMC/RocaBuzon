@@ -1,4 +1,4 @@
-use crate::model::{AppConfig, Contact, QueueItem};
+use crate::model::{AppConfig, Contact, DeviceGroup, QueueItem};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -34,6 +34,10 @@ impl LocalStore {
 
     fn contacts_path(&self) -> PathBuf {
         self.root.join("contacts.json")
+    }
+
+    fn groups_path(&self) -> PathBuf {
+        self.root.join("groups.json")
     }
 
     fn queue_path(&self) -> PathBuf {
@@ -78,6 +82,20 @@ impl LocalStore {
 
     pub fn save_contacts(&self, contacts: &[Contact]) -> Result<()> {
         write_json_atomic(&self.contacts_path(), &contacts)
+    }
+
+    pub fn load_groups(&self) -> Result<Vec<DeviceGroup>> {
+        let path = self.groups_path();
+        if path.exists() {
+            let raw = fs::read_to_string(&path)?;
+            Ok(serde_json::from_str(&raw)?)
+        } else {
+            Ok(Vec::new())
+        }
+    }
+
+    pub fn save_groups(&self, groups: &[DeviceGroup]) -> Result<()> {
+        write_json_atomic(&self.groups_path(), &groups)
     }
 
     pub fn load_queue(&self) -> Result<Vec<QueueItem>> {

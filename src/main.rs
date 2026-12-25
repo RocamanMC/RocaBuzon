@@ -31,7 +31,14 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
-            move |_window, cx| cx.new(|cx| RocaBuzonApp::new(core_ui, event_rx, cx)),
+            move |window, cx| {
+                let app = cx.new(|cx| RocaBuzonApp::new(core_ui, event_rx, cx));
+                let app_for_close = app.clone();
+                window.on_window_should_close(cx, move |_window, cx| {
+                    app_for_close.update(cx, |view, cx| view.handle_close_request(cx))
+                });
+                app
+            },
         )
         .detach();
         cx.activate(true);

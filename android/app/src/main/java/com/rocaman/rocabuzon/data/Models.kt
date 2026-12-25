@@ -142,7 +142,34 @@ data class AppConfig(
     val icon: String = "phone",
     val tcpPort: Int = DEFAULT_TCP_PORT,
     val udpPort: Int = DEFAULT_UDP_PORT,
-    val autoSync: Boolean = true
+    val autoSync: Boolean = true,
+    val vlanName: String = "",
+    val networkPin: String = ""
+) {
+    fun normalizedVlan(): String =
+        vlanName.trim().lowercase().ifEmpty { "default" }
+
+    fun hasSecurity(): Boolean =
+        networkPin.trim().isNotEmpty() || normalizedVlan() != "default"
+
+    fun authHash(): String? {
+        if (!hasSecurity()) return null
+        val payload = "rocabuzon-v1|${normalizedVlan()}|${networkPin.trim()}"
+        return LocalStore.sha256Bytes(payload.toByteArray(Charsets.UTF_8))
+    }
+
+    fun matchesAuthHash(remote: String?): Boolean {
+        val local = authHash()
+        val rem = remote?.takeIf { it.isNotBlank() && it != "null" }
+        return local == rem
+    }
+}
+
+data class DeviceGroup(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val icon: String = "family",
+    val memberIds: List<String> = emptyList()
 )
 
 data class Contact(
@@ -194,11 +221,28 @@ data class QueueItem(
     val peerId: String? = null,
     val peerName: String = "Cualquier equipo",
     val peerIp: String? = null,
+    val groupId: String? = null,
+    val targetContactIds: List<String> = emptyList(),
+    val deliveredToIds: List<String> = emptyList(),
+    val deliveredToNames: List<String> = emptyList(),
     val status: ItemStatus = ItemStatus.Pending,
     val createdAt: Long = nowUnix(),
     val updatedAt: Long = nowUnix(),
     val error: String? = null
-)
+) {
+    fun deliveryBadge(): String {
+        if (direction == ItemDirection.Outgoing && targetContactIds.isNotEmpty()) {
+            val done = deliveredToIds.size
+            val total = targetContactIds.size
+            return when {
+                done >= total -> "Entregado ($done/$total)"
+                done > 0 -> "Parcial ($done/$total)"
+                else -> "En cola (0/$total)"
+            }
+        }
+        return status.label
+    }
+}
 
 data class DiscoveredPeer(
     val deviceId: String,
@@ -213,6 +257,7 @@ data class DiscoveredPeer(
 data class AppSnapshot(
     val config: AppConfig,
     val contacts: List<Contact> = emptyList(),
+    val groups: List<DeviceGroup> = emptyList(),
     val items: List<QueueItem> = emptyList(),
     val discovered: Map<String, DiscoveredPeer> = emptyMap(),
     val localIp: String = "0.0.0.0",

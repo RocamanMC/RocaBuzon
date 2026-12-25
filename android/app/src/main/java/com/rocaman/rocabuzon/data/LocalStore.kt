@@ -21,6 +21,7 @@ import java.util.zip.ZipOutputStream
 class LocalStore(private val context: Context) {
     private val configFile = File(context.filesDir, "config.json")
     private val contactsFile = File(context.filesDir, "contacts.json")
+    private val groupsFile = File(context.filesDir, "groups.json")
     private val queueFile = File(context.filesDir, "queue.json")
     val outboxDir = File(context.filesDir, "outbox").apply { mkdirs() }
     val receivedDir = File(context.filesDir, "received").apply { mkdirs() }
@@ -39,7 +40,9 @@ class LocalStore(private val context: Context) {
                 icon = j.optString("icon").ifBlank { "phone" },
                 tcpPort = j.optInt("tcp_port", DEFAULT_TCP_PORT),
                 udpPort = j.optInt("udp_port", DEFAULT_UDP_PORT),
-                autoSync = j.optBoolean("auto_sync", true)
+                autoSync = j.optBoolean("auto_sync", true),
+                vlanName = j.optString("vlan_name", ""),
+                networkPin = j.optString("network_pin", "")
             )
         }.getOrElse { AppConfig() }
     }
@@ -52,8 +55,52 @@ class LocalStore(private val context: Context) {
             put("tcp_port", cfg.tcpPort)
             put("udp_port", cfg.udpPort)
             put("auto_sync", cfg.autoSync)
+            put("vlan_name", cfg.vlanName)
+            put("network_pin", cfg.networkPin)
         }
         writeAtomic(configFile, j.toString(2))
+    }
+
+    fun loadGroups(): List<DeviceGroup> {
+        if (!groupsFile.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(groupsFile.readText())
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val j = arr.getJSONObject(i)
+                    val memArr = j.optJSONArray("member_ids")
+                    val members = buildList {
+                        if (memArr != null) {
+                            for (k in 0 until memArr.length()) {
+                                val id = memArr.optString(k)
+                                if (id.isNotBlank()) add(id)
+                            }
+                        }
+                    }
+                    add(
+                        DeviceGroup(
+                            id = j.optString("id").ifBlank { UUID.randomUUID().toString() },
+                            name = j.optString("name"),
+                            icon = j.optString("icon").ifBlank { "family" },
+                            memberIds = members
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveGroups(groups: List<DeviceGroup>) {
+        val arr = JSONArray()
+        for (g in groups) {
+            arr.put(JSONObject().apply {
+                put("id", g.id)
+                put("name", g.name)
+                put("icon", g.icon)
+                put("member_ids", JSONArray(g.memberIds))
+            })
+        }
+        writeAtomic(groupsFile, arr.toString(2))
     }
 
     fun loadContacts(): List<Contact> {
@@ -121,6 +168,10 @@ class LocalStore(private val context: Context) {
                             peerId = j.optString("peer_id").takeIf { it.isNotBlank() && it != "null" },
                             peerName = j.optString("peer_name").ifBlank { "Cualquier equipo" },
                             peerIp = j.optString("peer_ip").takeIf { it.isNotBlank() && it != "null" },
+                            groupId = j.optString("group_id").takeIf { it.isNotBlank() && it != "null" },
+                            targetContactIds = readStringList(j.optJSONArray("target_contact_ids")),
+                            deliveredToIds = readStringList(j.optJSONArray("delivered_to_ids")),
+                            deliveredToNames = readStringList(j.optJSONArray("delivered_to_names")),
                             status = if (status == ItemStatus.Transferring) ItemStatus.Pending else status,
                             createdAt = j.optLong("created_at", nowUnix()),
                             updatedAt = j.optLong("updated_at", nowUnix()),
@@ -148,6 +199,10 @@ class LocalStore(private val context: Context) {
                 put("peer_id", item.peerId ?: JSONObject.NULL)
                 put("peer_name", item.peerName)
                 put("peer_ip", item.peerIp ?: JSONObject.NULL)
+                put("group_id", item.groupId ?: JSONObject.NULL)
+                put("target_contact_ids", JSONArray(item.targetContactIds))
+                put("delivered_to_ids", JSONArray(item.deliveredToIds))
+                put("delivered_to_names", JSONArray(item.deliveredToNames))
                 put("status", item.status.name)
                 put("created_at", item.createdAt)
                 put("updated_at", item.updatedAt)
@@ -294,6 +349,16 @@ class LocalStore(private val context: Context) {
         tmp.writeText(content)
         if (file.exists()) file.delete()
         tmp.renameTo(file)
+    }
+
+    private fun readStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i)
+                if (s.isNotBlank()) add(s)
+            }
+        }
     }
 
     companion object {

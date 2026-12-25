@@ -1,5 +1,6 @@
 package com.rocaman.rocabuzon
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -61,11 +62,11 @@ class MainActivity : ComponentActivity() {
                 snapshot = snapshot,
                 pendingPayload = staged,
                 onDismissPending = { pendingPayload.value = null },
-                onConfirmSend = { payload, targetContactId ->
+                onConfirmSend = { payload, targetContactId, groupId ->
                     when (payload) {
-                        is PendingPayload.Files -> payload.uris.forEach { engine.enqueueFile(it, targetContactId) }
-                        is PendingPayload.Folder -> engine.enqueueFolder(payload.treeUri, targetContactId)
-                        is PendingPayload.Text -> engine.enqueueMessage(payload.text, targetContactId)
+                        is PendingPayload.Files -> payload.uris.forEach { engine.enqueueFile(it, targetContactId, groupId) }
+                        is PendingPayload.Folder -> engine.enqueueFolder(payload.treeUri, targetContactId, groupId)
+                        is PendingPayload.Text -> engine.enqueueMessage(payload.text, targetContactId, groupId)
                     }
                     pendingPayload.value = null
                 },
@@ -78,11 +79,16 @@ class MainActivity : ComponentActivity() {
                 onSync = { engine.syncNow() },
                 onSaveContact = { contact -> engine.saveContact(contact) },
                 onDeleteContact = { id -> engine.deleteContact(id) },
+                onSaveGroup = { group -> engine.saveGroup(group) },
+                onDeleteGroup = { id -> engine.deleteGroup(id) },
                 onAddDiscovered = { peer -> engine.addDiscoveredAsContact(peer) },
                 onOpenItem = { item -> openItem(item) },
+                onCopyText = { text -> copyText(text) },
+                onOpenUrl = { url -> openUrl(url) },
                 onRetryItem = { id -> engine.retryItem(id) },
                 onDeleteItem = { id -> engine.deleteItem(id) },
-                onUpdateConfig = { name, icon, auto -> engine.updateConfig(name, icon, auto) }
+                onUpdateConfig = { name, icon, auto, vlan, pin -> engine.updateConfig(name, icon, auto, vlan, pin) },
+                onForceExit = { finish() }
             )
         }
     }
@@ -170,5 +176,17 @@ class MainActivity : ComponentActivity() {
         }
         runCatching { startActivity(Intent.createChooser(viewIntent, "Abrir con...")) }
             .onFailure { Toast.makeText(this, "No hay app para abrir este archivo", Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun copyText(text: String) {
+        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        cm.setPrimaryClip(ClipData.newPlainText("RocaBuzon", text))
+        Toast.makeText(this, "Texto copiado", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openUrl(url: String) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        runCatching { startActivity(intent) }
+            .onFailure { Toast.makeText(this, "No se pudo abrir el enlace", Toast.LENGTH_SHORT).show() }
     }
 }

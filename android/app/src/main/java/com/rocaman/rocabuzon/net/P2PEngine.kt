@@ -23,6 +23,7 @@ class P2PEngine(context: Context) {
 
     private var config: AppConfig = store.loadConfig()
     private val contacts = store.loadContacts().toMutableList()
+    private val groups = store.loadGroups().toMutableList()
     private val items = store.loadQueue().toMutableList()
     private val discovered = mutableMapOf<String, DiscoveredPeer>()
     private var lastEvent: String = "Buzón P2P listo"
@@ -77,13 +78,13 @@ class P2PEngine(context: Context) {
         }
     }
 
-    fun enqueueFile(uri: Uri, targetContactId: String?) {
+    fun enqueueFile(uri: Uri, targetContactId: String?, groupId: String? = null) {
         scope.launch {
             runCatching {
                 val (file, displayName, hashAndSize) = store.copyUriToOutbox(uri)
                 val (hash, size) = hashAndSize
                 val now = nowUnix()
-                val (peerId, peerName, peerIp) = resolveTarget(targetContactId)
+                val target = resolveTargetOrGroup(targetContactId, groupId)
                 val item = QueueItem(
                     id = UUID.randomUUID().toString(),
                     direction = ItemDirection.Outgoing,
@@ -93,9 +94,11 @@ class P2PEngine(context: Context) {
                     fileName = displayName,
                     sizeBytes = size,
                     sha256 = hash,
-                    peerId = peerId,
-                    peerName = peerName,
-                    peerIp = peerIp,
+                    peerId = target.peerId,
+                    peerName = target.peerName,
+                    peerIp = target.peerIp,
+                    groupId = target.groupId,
+                    targetContactIds = target.targetContactIds,
                     status = ItemStatus.Pending,
                     createdAt = now,
                     updatedAt = now
@@ -103,7 +106,7 @@ class P2PEngine(context: Context) {
                 synchronized(lock) {
                     items.add(0, item)
                     store.saveQueue(items)
-                    lastEvent = "En cola para $peerName: $displayName"
+                    lastEvent = "En cola para ${target.peerName}: $displayName"
                 }
                 emit()
                 syncAllPeers()
@@ -116,7 +119,7 @@ class P2PEngine(context: Context) {
         }
     }
 
-    fun enqueueFolder(treeUri: Uri, targetContactId: String?) {
+    fun enqueueFolder(treeUri: Uri, targetContactId: String?, groupId: String? = null) {
         scope.launch {
             synchronized(lock) { lastEvent = "Comprimiendo carpeta..." }
             emit()
@@ -124,7 +127,7 @@ class P2PEngine(context: Context) {
                 val (file, zipName, hashAndSize) = store.zipTreeToOutbox(treeUri)
                 val (hash, size) = hashAndSize
                 val now = nowUnix()
-                val (peerId, peerName, peerIp) = resolveTarget(targetContactId)
+                val target = resolveTargetOrGroup(targetContactId, groupId)
                 val item = QueueItem(
                     id = UUID.randomUUID().toString(),
                     direction = ItemDirection.Outgoing,
@@ -134,9 +137,11 @@ class P2PEngine(context: Context) {
                     fileName = zipName,
                     sizeBytes = size,
                     sha256 = hash,
-                    peerId = peerId,
-                    peerName = peerName,
-                    peerIp = peerIp,
+                    peerId = target.peerId,
+                    peerName = target.peerName,
+                    peerIp = target.peerIp,
+                    groupId = target.groupId,
+                    targetContactIds = target.targetContactIds,
                     status = ItemStatus.Pending,
                     createdAt = now,
                     updatedAt = now
@@ -144,7 +149,7 @@ class P2PEngine(context: Context) {
                 synchronized(lock) {
                     items.add(0, item)
                     store.saveQueue(items)
-                    lastEvent = "Carpeta en cola para $peerName: $zipName"
+                    lastEvent = "Carpeta en cola para ${target.peerName}: $zipName"
                 }
                 emit()
                 syncAllPeers()
@@ -157,7 +162,7 @@ class P2PEngine(context: Context) {
         }
     }
 
-    fun enqueueMessage(text: String, targetContactId: String?) {
+    fun enqueueMessage(text: String, targetContactId: String?, groupId: String? = null) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         scope.launch {
@@ -167,7 +172,7 @@ class P2PEngine(context: Context) {
                 if (it.length > 48) it.take(48) + "…" else it
             }
             val now = nowUnix()
-            val (peerId, peerName, peerIp) = resolveTarget(targetContactId)
+            val target = resolveTargetOrGroup(targetContactId, groupId)
             val item = QueueItem(
                 id = UUID.randomUUID().toString(),
                 direction = ItemDirection.Outgoing,
@@ -176,9 +181,11 @@ class P2PEngine(context: Context) {
                 messageText = trimmed,
                 sizeBytes = bytes.size.toLong(),
                 sha256 = hash,
-                peerId = peerId,
-                peerName = peerName,
-                peerIp = peerIp,
+                peerId = target.peerId,
+                peerName = target.peerName,
+                peerIp = target.peerIp,
+                groupId = target.groupId,
+                targetContactIds = target.targetContactIds,
                 status = ItemStatus.Pending,
                 createdAt = now,
                 updatedAt = now
@@ -186,7 +193,7 @@ class P2PEngine(context: Context) {
             synchronized(lock) {
                 items.add(0, item)
                 store.saveQueue(items)
-                lastEvent = "Mensaje en cola para $peerName"
+                lastEvent = "Mensaje en cola para ${target.peerName}"
             }
             emit()
             syncAllPeers()
@@ -233,8 +240,39 @@ class P2PEngine(context: Context) {
     fun deleteContact(id: String) {
         synchronized(lock) {
             contacts.removeAll { it.id == id }
+            for (i in groups.indices) {
+                val g = groups[i]
+                if (g.memberIds.contains(id)) {
+                    groups[i] = g.copy(memberIds = g.memberIds.filter { it != id })
+                }
+            }
             store.saveContacts(contacts)
+            store.saveGroups(groups)
             lastEvent = "Equipo eliminado"
+        }
+        emit()
+    }
+
+    fun saveGroup(group: DeviceGroup): String? {
+        val cleanName = group.name.trim()
+        if (cleanName.isEmpty()) return "El nombre del grupo es obligatorio"
+        if (group.memberIds.isEmpty()) return "Selecciona al menos un equipo"
+        synchronized(lock) {
+            val clean = group.copy(name = cleanName)
+            val idx = groups.indexOfFirst { it.id == clean.id }
+            if (idx >= 0) groups[idx] = clean else groups.add(clean)
+            store.saveGroups(groups)
+            lastEvent = "Grupo guardado: ${clean.name} (${clean.memberIds.size} equipos)"
+        }
+        emit()
+        return null
+    }
+
+    fun deleteGroup(id: String) {
+        synchronized(lock) {
+            groups.removeAll { it.id == id }
+            store.saveGroups(groups)
+            lastEvent = "Grupo eliminado"
         }
         emit()
     }
@@ -275,31 +313,54 @@ class P2PEngine(context: Context) {
         syncNow()
     }
 
-    fun updateConfig(name: String, icon: String, autoSync: Boolean) {
+    fun updateConfig(name: String, icon: String, autoSync: Boolean, vlanName: String, networkPin: String) {
         val cleanName = name.trim()
         synchronized(lock) {
             config = config.copy(
                 deviceName = if (cleanName.isNotEmpty()) cleanName else config.deviceName,
                 icon = icon,
-                autoSync = autoSync
+                autoSync = autoSync,
+                vlanName = vlanName.trim(),
+                networkPin = networkPin.trim()
             )
+            discovered.clear()
             store.saveConfig(config)
-            lastEvent = "Ajustes guardados: ${config.deviceName}"
+            lastEvent = if (config.hasSecurity()) {
+                "Ajustes guardados · Red protegida 🔒"
+            } else {
+                "Ajustes guardados: ${config.deviceName}"
+            }
         }
         emit()
+        syncNow()
     }
 
-    private fun resolveTarget(targetId: String?): Triple<String?, String, String?> {
-        if (targetId != null) {
-            synchronized(lock) {
+    private data class ResolvedTarget(
+        val peerId: String?,
+        val peerName: String,
+        val peerIp: String?,
+        val groupId: String?,
+        val targetContactIds: List<String>
+    )
+
+    private fun resolveTargetOrGroup(targetId: String?, groupId: String?): ResolvedTarget {
+        synchronized(lock) {
+            if (groupId != null) {
+                val grp = groups.firstOrNull { it.id == groupId }
+                if (grp != null) {
+                    val valid = grp.memberIds.filter { mid -> contacts.any { it.id == mid } }
+                    return ResolvedTarget(null, "Grupo: ${grp.name}", null, grp.id, valid)
+                }
+            }
+            if (targetId != null) {
                 val c = contacts.firstOrNull { it.id == targetId }
                 if (c != null) {
                     val primary = c.primaryIp().takeIf { it.isNotEmpty() }
-                    return Triple(c.id, c.name, primary)
+                    return ResolvedTarget(c.id, c.name, primary, null, emptyList())
                 }
             }
         }
-        return Triple(null, "Cualquier equipo", null)
+        return ResolvedTarget(null, "Cualquier equipo", null, null, emptyList())
     }
 
     private fun refreshAddresses() {
@@ -357,19 +418,28 @@ class P2PEngine(context: Context) {
                 val req = runCatching { JSONObject(line) }.getOrNull() ?: continue
                 when (req.optString("type")) {
                     "hello" -> {
+                        val remoteAuth = req.optString("auth_hash").takeIf { it.isNotBlank() && it != "null" }
                         val peerId = req.optString("device_id")
                         val peerName = req.optString("device_name")
                         val peerIcon = req.optString("icon", "pc")
                         val peerPort = req.optInt("tcp_port", DEFAULT_TCP_PORT)
                         val peerTs = req.optString("tailscale_ip").takeIf { isTailscaleIp(it) }
                             ?: if (isTailscaleIp(remoteIp)) remoteIp else null
-                        val (cfg, myTs) = synchronized(lock) {
-                            if (peerId.isNotEmpty() && peerId != config.deviceId) {
+                        val (cfg, myTs, authOk) = synchronized(lock) {
+                            val ok = config.matchesAuthHash(remoteAuth)
+                            if (ok && peerId.isNotEmpty() && peerId != config.deviceId) {
                                 val now = nowUnix()
                                 discovered[peerId] = DiscoveredPeer(peerId, peerName, peerIcon, remoteIp, peerTs, peerPort, now)
                                 updateContactPresence(peerId, remoteIp, peerTs, now)
                             }
-                            config to tailscaleIp
+                            Triple(config, tailscaleIp, ok)
+                        }
+                        if (!authOk) {
+                            sendJson(out, JSONObject().apply {
+                                put("type", "error")
+                                put("message", "PIN o subred (VLAN) incorrectos")
+                            })
+                            continue
                         }
                         emit()
                         sendJson(out, JSONObject().apply {
@@ -380,9 +450,19 @@ class P2PEngine(context: Context) {
                             put("icon", cfg.icon)
                             put("tcp_port", cfg.tcpPort)
                             put("tailscale_ip", myTs ?: JSONObject.NULL)
+                            put("auth_hash", cfg.authHash() ?: JSONObject.NULL)
                         })
                     }
                     "list_pending" -> {
+                        val remoteAuth = req.optString("auth_hash").takeIf { it.isNotBlank() && it != "null" }
+                        val authOk = synchronized(lock) { config.matchesAuthHash(remoteAuth) }
+                        if (!authOk) {
+                            sendJson(out, JSONObject().apply {
+                                put("type", "error")
+                                put("message", "PIN o subred (VLAN) incorrectos")
+                            })
+                            continue
+                        }
                         val forDeviceId = req.optString("for_device_id")
                         val forIp = req.optString("for_ip")
                         val ips = mutableListOf<String>()
@@ -411,6 +491,15 @@ class P2PEngine(context: Context) {
                         })
                     }
                     "download" -> {
+                        val remoteAuth = req.optString("auth_hash").takeIf { it.isNotBlank() && it != "null" }
+                        val authOk = synchronized(lock) { config.matchesAuthHash(remoteAuth) }
+                        if (!authOk) {
+                            sendJson(out, JSONObject().apply {
+                                put("type", "error")
+                                put("message", "PIN o subred (VLAN) incorrectos")
+                            })
+                            continue
+                        }
                         val itemId = req.optString("item_id")
                         val found = synchronized(lock) {
                             items.firstOrNull { it.id == itemId && it.direction == ItemDirection.Outgoing }?.let { it to config }
@@ -443,17 +532,53 @@ class P2PEngine(context: Context) {
                         }
                     }
                     "ack" -> {
+                        val remoteAuth = req.optString("auth_hash").takeIf { it.isNotBlank() && it != "null" }
+                        val authOk = synchronized(lock) { config.matchesAuthHash(remoteAuth) }
+                        if (!authOk) {
+                            sendJson(out, JSONObject().apply {
+                                put("type", "error")
+                                put("message", "PIN o subred (VLAN) incorrectos")
+                            })
+                            continue
+                        }
                         val itemId = req.optString("item_id")
                         val receiverId = req.optString("receiver_device_id")
                         val receiverName = req.optString("receiver_name", "Equipo")
                         synchronized(lock) {
                             val idx = items.indexOfFirst { it.id == itemId }
                             if (idx >= 0) {
-                                val updated = items[idx].copy(status = ItemStatus.Delivered, updatedAt = nowUnix(), error = null)
+                                val existing = items[idx]
+                                val contactId = contacts.firstOrNull {
+                                    it.deviceId == receiverId || it.matchesIp(remoteIp)
+                                }?.id ?: receiverId
+                                val newDeliveredIds = existing.deliveredToIds.toMutableList()
+                                val newDeliveredNames = existing.deliveredToNames.toMutableList()
+                                if (!newDeliveredIds.contains(contactId)) newDeliveredIds.add(contactId)
+                                if (!newDeliveredNames.contains(receiverName)) newDeliveredNames.add(receiverName)
+
+                                val updated = if (existing.targetContactIds.isNotEmpty()) {
+                                    val done = existing.targetContactIds.count { newDeliveredIds.contains(it) }
+                                    val total = existing.targetContactIds.size
+                                    lastEvent = "Entregado a $receiverName ($done/$total): ${existing.title}"
+                                    existing.copy(
+                                        deliveredToIds = newDeliveredIds,
+                                        deliveredToNames = newDeliveredNames,
+                                        status = if (done >= total) ItemStatus.Delivered else ItemStatus.Pending,
+                                        updatedAt = nowUnix(),
+                                        error = null
+                                    )
+                                } else {
+                                    lastEvent = "Entregado a $receiverName: ${existing.title}"
+                                    existing.copy(
+                                        deliveredToNames = newDeliveredNames,
+                                        status = ItemStatus.Delivered,
+                                        updatedAt = nowUnix(),
+                                        error = null
+                                    )
+                                }
                                 items[idx] = updated
                                 store.saveQueue(items)
                                 updateContactPresence(receiverId, remoteIp, null, nowUnix())
-                                lastEvent = "Entregado a $receiverName: ${updated.title}"
                             }
                         }
                         emit()
@@ -486,6 +611,7 @@ class P2PEngine(context: Context) {
                     put("icon", cfg.icon)
                     put("tcp_port", cfg.tcpPort)
                     put("tailscale_ip", tsIp ?: JSONObject.NULL)
+                    put("auth_hash", cfg.authHash() ?: JSONObject.NULL)
                 }.toString().toByteArray(Charsets.UTF_8)
                 runCatching {
                     sock.send(DatagramPacket(payload, payload.size, target, udpPort))
@@ -519,8 +645,10 @@ class P2PEngine(context: Context) {
                 val peerIcon = j.optString("icon", "pc")
                 val peerPort = j.optInt("tcp_port", DEFAULT_TCP_PORT)
 
+                val remoteAuth = j.optString("auth_hash").takeIf { it.isNotBlank() && it != "null" }
                 val (isNew, autoSync) = synchronized(lock) {
                     if (peerId.isEmpty() || peerId == config.deviceId) return@synchronized false to false
+                    if (!config.matchesAuthHash(remoteAuth)) return@synchronized false to false
                     val newPeer = !discovered.containsKey(peerId)
                     val now = nowUnix()
                     discovered[peerId] = DiscoveredPeer(peerId, peerName, peerIcon, ip, tsIp, peerPort, now)
@@ -591,6 +719,7 @@ class P2PEngine(context: Context) {
             val out = BufferedOutputStream(sock.getOutputStream())
 
             val (cfg, myLan, myTs) = synchronized(lock) { Triple(config, localIp, tailscaleIp) }
+            val myAuth = cfg.authHash()
 
             // 1. Hello
             sendJson(out, JSONObject().apply {
@@ -601,9 +730,13 @@ class P2PEngine(context: Context) {
                 put("icon", cfg.icon)
                 put("tcp_port", cfg.tcpPort)
                 put("tailscale_ip", myTs ?: JSONObject.NULL)
+                put("auth_hash", myAuth ?: JSONObject.NULL)
             })
             val helloAck = readJsonLine(input) ?: return 0
+            if (helloAck.optString("type") == "error") return 0
             if (helloAck.optString("type") == "hello_ack") {
+                val remoteAuth = helloAck.optString("auth_hash").takeIf { it.isNotBlank() && it != "null" }
+                if (!cfg.matchesAuthHash(remoteAuth)) return 0
                 val peerId = helloAck.optString("device_id")
                 if (peerId == cfg.deviceId) return 0
                 val peerName = helloAck.optString("device_name", "Equipo")
@@ -628,6 +761,7 @@ class P2PEngine(context: Context) {
                 put("for_device_id", cfg.deviceId)
                 put("for_ip", myLan)
                 put("for_ips", myIps)
+                put("auth_hash", myAuth ?: JSONObject.NULL)
             })
             val listResp = readJsonLine(input) ?: return 0
             if (listResp.optString("type") != "pending_list") return 0
@@ -649,6 +783,7 @@ class P2PEngine(context: Context) {
                 sendJson(out, JSONObject().apply {
                     put("type", "download")
                     put("item_id", offerId)
+                    put("auth_hash", myAuth ?: JSONObject.NULL)
                 })
                 val dlResp = readJsonLine(input) ?: break
                 if (dlResp.optString("type") != "download_header") continue
@@ -733,11 +868,21 @@ class P2PEngine(context: Context) {
             put("item_id", itemId)
             put("receiver_device_id", cfg.deviceId)
             put("receiver_name", cfg.deviceName)
+            put("auth_hash", cfg.authHash() ?: JSONObject.NULL)
         })
         readJsonLine(input)
     }
 
     private fun matchesRecipient(item: QueueItem, forDeviceId: String, forIps: List<String>): Boolean {
+        if (item.targetContactIds.isNotEmpty()) {
+            val matchedCid = item.targetContactIds.firstOrNull { cid ->
+                if (cid == forDeviceId) true
+                else contacts.firstOrNull { it.id == cid }?.let { c ->
+                    c.deviceId == forDeviceId || forIps.any { c.matchesIp(it) }
+                } == true
+            } ?: return false
+            return !item.deliveredToIds.contains(matchedCid) && !item.deliveredToIds.contains(forDeviceId)
+        }
         val targetId = item.peerId ?: return true
         if (targetId == forDeviceId) return true
         if (item.peerIp != null && forIps.contains(item.peerIp)) return true
@@ -809,6 +954,7 @@ class P2PEngine(context: Context) {
         AppSnapshot(
             config = config,
             contacts = contacts.toList(),
+            groups = groups.toList(),
             items = items.toList(),
             discovered = discovered.toMap(),
             localIp = localIp,

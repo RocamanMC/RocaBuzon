@@ -155,12 +155,14 @@ async fn handle_client(
                 icon,
                 tcp_port,
                 tailscale_ip,
+                auth_hash,
                 ..
             } => {
-                let (cfg, my_ts_ip) = {
+                let (cfg, my_ts_ip, auth_ok) = {
                     let mut g = inner.lock().unwrap();
-                    let now = now_unix();
-                    if device_id != g.snapshot.config.device_id {
+                    let ok = g.snapshot.config.matches_auth_hash(auth_hash.as_deref());
+                    if ok && device_id != g.snapshot.config.device_id {
+                        let now = now_unix();
                         let effective_ts = tailscale_ip
                             .clone()
                             .filter(|s| is_tailscale_ip(s))
@@ -179,17 +181,28 @@ async fn handle_client(
                         );
                         update_contact_presence(&mut g, &device_id, &remote_ip, effective_ts.as_deref(), now);
                     }
-                    (g.snapshot.config.clone(), g.snapshot.tailscale_ip.clone())
+                    (g.snapshot.config.clone(), g.snapshot.tailscale_ip.clone(), ok)
                 };
+                if !auth_ok {
+                    send_json(
+                        &mut write_half,
+                        &WireResponse::Error {
+                            message: "PIN o subred (VLAN) incorrectos".to_string(),
+                        },
+                    )
+                    .await?;
+                    continue;
+                }
                 send_json(
                     &mut write_half,
                     &WireResponse::HelloAck {
                         version: PROTOCOL_VERSION,
-                        device_id: cfg.device_id,
-                        device_name: cfg.device_name,
-                        icon: cfg.icon,
+                        device_id: cfg.device_id.clone(),
+                        device_name: cfg.device_name.clone(),
+                        icon: cfg.icon.clone(),
                         tcp_port: cfg.tcp_port,
                         tailscale_ip: my_ts_ip,
+                        auth_hash: cfg.auth_hash(),
                     },
                 )
                 .await?;
@@ -198,6 +211,7 @@ async fn handle_client(
                 for_device_id,
                 for_ip,
                 for_ips,
+                auth_hash,
             } => {
                 let mut candidate_ips = for_ips;
                 if !for_ip.is_empty() && !candidate_ips.iter().any(|i| i == &for_ip) {
@@ -206,37 +220,51 @@ async fn handle_client(
                 if !remote_ip.is_empty() && !candidate_ips.iter().any(|i| i == &remote_ip) {
                     candidate_ips.push(remote_ip.clone());
                 }
-                let offers = {
+                let result = {
                     let g = inner.lock().unwrap();
-                    collect_pending_offers_multi(
-                        &g.snapshot.items,
-                        &g.snapshot.contacts,
-                        &g.snapshot.config,
-                        &for_device_id,
-                        &candidate_ips,
-                    )
+                    if !g.snapshot.config.matches_auth_hash(auth_hash.as_deref()) {
+                        Err("PIN o subred (VLAN) incorrectos".to_string())
+                    } else {
+                        Ok(collect_pending_offers_multi(
+                            &g.snapshot.items,
+                            &g.snapshot.contacts,
+                            &g.snapshot.config,
+                            &for_device_id,
+                            &candidate_ips,
+                        ))
+                    }
                 };
-                send_json(&mut write_half, &WireResponse::PendingList { items: offers }).await?;
+                match result {
+                    Ok(offers) => {
+                        send_json(&mut write_half, &WireResponse::PendingList { items: offers })
+                            .await?;
+                    }
+                    Err(message) => {
+                        send_json(&mut write_half, &WireResponse::Error { message }).await?;
+                    }
+                }
             }
-            WireRequest::Download { item_id } => {
+            WireRequest::Download { item_id, auth_hash } => {
                 let found = {
                     let g = inner.lock().unwrap();
-                    g.snapshot
-                        .items
-                        .iter()
-                        .find(|i| i.id == item_id && i.direction == ItemDirection::Outgoing)
-                        .cloned()
-                        .map(|item| (item, g.snapshot.config.clone()))
+                    if !g.snapshot.config.matches_auth_hash(auth_hash.as_deref()) {
+                        Err("PIN o subred (VLAN) incorrectos".to_string())
+                    } else {
+                        g.snapshot
+                            .items
+                            .iter()
+                            .find(|i| i.id == item_id && i.direction == ItemDirection::Outgoing)
+                            .cloned()
+                            .map(|item| (item, g.snapshot.config.clone()))
+                            .ok_or_else(|| "Elemento no encontrado".to_string())
+                    }
                 };
-                let Some((item, cfg)) = found else {
-                    send_json(
-                        &mut write_half,
-                        &WireResponse::Error {
-                            message: "Elemento no encontrado".to_string(),
-                        },
-                    )
-                    .await?;
-                    continue;
+                let (item, cfg) = match found {
+                    Ok(pair) => pair,
+                    Err(message) => {
+                        send_json(&mut write_half, &WireResponse::Error { message }).await?;
+                        continue;
+                    }
                 };
                 let offer = item_to_offer(&item, &cfg);
                 send_json(&mut write_half, &WireResponse::DownloadHeader { item: offer }).await?;
@@ -261,32 +289,86 @@ async fn handle_client(
                 item_id,
                 receiver_device_id,
                 receiver_name,
+                auth_hash,
             } => {
                 let msg = {
                     let mut g = inner.lock().unwrap();
-                    let now = now_unix();
-                    let mut title = String::new();
-                    let mut updated = false;
-                    if let Some(item) = g.snapshot.items.iter_mut().find(|i| i.id == item_id) {
-                        item.status = ItemStatus::Delivered;
-                        item.updated_at = now;
-                        item.error = None;
-                        title = item.title.clone();
-                        updated = true;
-                    }
-                    if updated {
-                        let _ = g.store.save_queue(&g.snapshot.items);
-                        update_contact_presence(&mut g, &receiver_device_id, &remote_ip, None, now);
-                        let notice = format!("Entregado a {receiver_name}: {title}");
-                        g.snapshot.last_event = Some(notice.clone());
-                        Some(notice)
+                    if !g.snapshot.config.matches_auth_hash(auth_hash.as_deref()) {
+                        Err("PIN o subred (VLAN) incorrectos".to_string())
                     } else {
-                        None
+                        let now = now_unix();
+                        let receiver_contact_id = g
+                            .snapshot
+                            .contacts
+                            .iter()
+                            .find(|c| {
+                                c.device_id.as_deref() == Some(receiver_device_id.as_str())
+                                    || c.matches_ip(&remote_ip)
+                            })
+                            .map(|c| c.id.clone());
+                        let delivery_key = receiver_contact_id
+                            .clone()
+                            .unwrap_or_else(|| receiver_device_id.clone());
+
+                        let mut notice_out = None;
+                        if let Some(item) = g.snapshot.items.iter_mut().find(|i| i.id == item_id) {
+                            if !item.target_contact_ids.is_empty() {
+                                if !item.delivered_to_ids.contains(&delivery_key) {
+                                    item.delivered_to_ids.push(delivery_key);
+                                }
+                                if !item.delivered_to_names.contains(&receiver_name) {
+                                    item.delivered_to_names.push(receiver_name.clone());
+                                }
+                                let done = item
+                                    .target_contact_ids
+                                    .iter()
+                                    .filter(|cid| item.delivered_to_ids.contains(*cid))
+                                    .count();
+                                let total = item.target_contact_ids.len();
+                                if done >= total {
+                                    item.status = ItemStatus::Delivered;
+                                } else {
+                                    item.status = ItemStatus::Pending;
+                                }
+                                item.updated_at = now;
+                                item.error = None;
+                                notice_out = Some(format!(
+                                    "Entregado a {receiver_name} ({done}/{total}): {}",
+                                    item.title
+                                ));
+                            } else {
+                                item.status = ItemStatus::Delivered;
+                                item.updated_at = now;
+                                item.error = None;
+                                if !item.delivered_to_names.contains(&receiver_name) {
+                                    item.delivered_to_names.push(receiver_name.clone());
+                                }
+                                notice_out = Some(format!(
+                                    "Entregado a {receiver_name}: {}",
+                                    item.title
+                                ));
+                            }
+                        }
+                        if let Some(notice) = notice_out {
+                            let _ = g.store.save_queue(&g.snapshot.items);
+                            update_contact_presence(&mut g, &receiver_device_id, &remote_ip, None, now);
+                            g.snapshot.last_event = Some(notice.clone());
+                            Ok(Some(notice))
+                        } else {
+                            Ok(None)
+                        }
                     }
                 };
-                send_json(&mut write_half, &WireResponse::AckOk { item_id }).await?;
-                if let Some(notice) = msg {
-                    let _ = event_tx.send(NetEvent::SnapshotUpdated(notice));
+                match msg {
+                    Ok(notice_opt) => {
+                        send_json(&mut write_half, &WireResponse::AckOk { item_id }).await?;
+                        if let Some(notice) = notice_opt {
+                            let _ = event_tx.send(NetEvent::SnapshotUpdated(notice));
+                        }
+                    }
+                    Err(message) => {
+                        send_json(&mut write_half, &WireResponse::Error { message }).await?;
+                    }
                 }
             }
         }
@@ -321,11 +403,12 @@ async fn run_udp_discovery(
             let beacon = DiscoveryBeacon {
                 version: PROTOCOL_VERSION,
                 app: "RocaBuzon".to_string(),
-                device_id: cfg.device_id,
-                device_name: cfg.device_name,
-                icon: cfg.icon,
+                device_id: cfg.device_id.clone(),
+                device_name: cfg.device_name.clone(),
+                icon: cfg.icon.clone(),
                 tcp_port: cfg.tcp_port,
                 tailscale_ip: my_ts_ip,
+                auth_hash: cfg.auth_hash(),
             };
             if let Ok(payload) = serde_json::to_vec(&beacon) {
                 let _ = send_sock.send_to(&payload, &broadcast_addr).await;
@@ -349,6 +432,10 @@ async fn run_udp_discovery(
         let should_sync = {
             let mut g = inner.lock().unwrap();
             if beacon.device_id == g.snapshot.config.device_id {
+                continue;
+            }
+            // Aislamiento tipo VLAN / PIN: ignorar equipos con diferente subred o contraseña
+            if !g.snapshot.config.matches_auth_hash(beacon.auth_hash.as_deref()) {
                 continue;
             }
             let now = now_unix();
@@ -463,12 +550,13 @@ async fn sync_with_peer(
         _ => return Ok(0),
     };
 
-    let (cfg, local_ip, my_ts_ip) = {
+    let (cfg, local_ip, my_ts_ip, my_auth) = {
         let g = inner.lock().unwrap();
         (
             g.snapshot.config.clone(),
             g.snapshot.local_ip.clone(),
             g.snapshot.tailscale_ip.clone(),
+            g.snapshot.config.auth_hash(),
         )
     };
 
@@ -485,43 +573,51 @@ async fn sync_with_peer(
             icon: cfg.icon.clone(),
             tcp_port: cfg.tcp_port,
             tailscale_ip: my_ts_ip.clone(),
+            auth_hash: my_auth.clone(),
         },
     )
     .await?;
-    if let WireResponse::HelloAck {
-        device_id,
-        device_name,
-        icon,
-        tcp_port,
-        tailscale_ip: remote_ts_ip,
-        ..
-    } = read_json::<WireResponse, _>(&mut reader).await?
-    {
-        if device_id == cfg.device_id {
-            return Ok(0);
+    match read_json::<WireResponse, _>(&mut reader).await? {
+        WireResponse::HelloAck {
+            device_id,
+            device_name,
+            icon,
+            tcp_port,
+            tailscale_ip: remote_ts_ip,
+            auth_hash: remote_auth,
+            ..
+        } => {
+            if !cfg.matches_auth_hash(remote_auth.as_deref()) {
+                return Ok(0);
+            }
+            if device_id == cfg.device_id {
+                return Ok(0);
+            }
+            let mut g = inner.lock().unwrap();
+            let now = now_unix();
+            let effective_ts = remote_ts_ip
+                .clone()
+                .filter(|s| is_tailscale_ip(s))
+                .or_else(|| is_tailscale_ip(ip).then(|| ip.to_string()));
+            g.snapshot.discovered.insert(
+                device_id.clone(),
+                DiscoveredPeer {
+                    device_id: device_id.clone(),
+                    device_name,
+                    icon,
+                    ip: ip.to_string(),
+                    tailscale_ip: effective_ts.clone(),
+                    tcp_port,
+                    last_seen: now,
+                },
+            );
+            update_contact_presence(&mut g, &device_id, ip, effective_ts.as_deref(), now);
         }
-        let mut g = inner.lock().unwrap();
-        let now = now_unix();
-        let effective_ts = remote_ts_ip
-            .clone()
-            .filter(|s| is_tailscale_ip(s))
-            .or_else(|| is_tailscale_ip(ip).then(|| ip.to_string()));
-        g.snapshot.discovered.insert(
-            device_id.clone(),
-            DiscoveredPeer {
-                device_id: device_id.clone(),
-                device_name,
-                icon,
-                ip: ip.to_string(),
-                tailscale_ip: effective_ts.clone(),
-                tcp_port,
-                last_seen: now,
-            },
-        );
-        update_contact_presence(&mut g, &device_id, ip, effective_ts.as_deref(), now);
+        WireResponse::Error { .. } => return Ok(0),
+        _ => return Ok(0),
     }
 
-    // 2. ListPending (incluye tanto IP Wi-Fi como IP Tailscale para que el emisor nos reconozca por cualquiera)
+    // 2. ListPending (incluye tanto IP Wi-Fi como IP VPN para que el emisor nos reconozca por cualquiera)
     let mut my_ips = Vec::new();
     if !local_ip.trim().is_empty() {
         my_ips.push(local_ip.clone());
@@ -537,6 +633,7 @@ async fn sync_with_peer(
             for_device_id: cfg.device_id.clone(),
             for_ip: local_ip,
             for_ips: my_ips,
+            auth_hash: my_auth.clone(),
         },
     )
     .await?;
@@ -563,6 +660,7 @@ async fn sync_with_peer(
                     item_id: offer.id.clone(),
                     receiver_device_id: cfg.device_id.clone(),
                     receiver_name: cfg.device_name.clone(),
+                    auth_hash: my_auth.clone(),
                 },
             )
             .await?;
@@ -575,6 +673,7 @@ async fn sync_with_peer(
             &mut write_half,
             &WireRequest::Download {
                 item_id: offer.id.clone(),
+                auth_hash: my_auth.clone(),
             },
         )
         .await?;
@@ -652,6 +751,10 @@ async fn sync_with_peer(
                     peer_id: Some(header.sender_device_id.clone()),
                     peer_name: friendly.clone(),
                     peer_ip: Some(ip.to_string()),
+                    group_id: None,
+                    target_contact_ids: Vec::new(),
+                    delivered_to_ids: Vec::new(),
+                    delivered_to_names: Vec::new(),
                     status: ItemStatus::Received,
                     created_at: header.created_at,
                     updated_at: now,
@@ -671,6 +774,7 @@ async fn sync_with_peer(
                 item_id: header.id,
                 receiver_device_id: cfg.device_id.clone(),
                 receiver_name: cfg.device_name.clone(),
+                auth_hash: my_auth.clone(),
             },
         )
         .await?;
@@ -706,22 +810,44 @@ pub fn collect_pending_offers_multi(
     items
         .iter()
         .filter(|i| i.direction == ItemDirection::Outgoing && i.status == ItemStatus::Pending)
-        .filter(|i| match &i.peer_id {
-            None => true,
-            Some(target_id) => {
-                if target_id == for_device_id {
-                    return true;
-                }
-                if let Some(pip) = i.peer_ip.as_deref() {
-                    if matches_any_ip(pip) {
+        .filter(|i| {
+            // Envío a grupo: cada miembro lo recibe independientemente sin marcar como entregado a los demás
+            if !i.target_contact_ids.is_empty() {
+                let matched_member = i.target_contact_ids.iter().find(|cid| {
+                    if *cid == for_device_id {
                         return true;
                     }
+                    contacts.iter().find(|c| &c.id == *cid).is_some_and(|c| {
+                        c.device_id.as_deref() == Some(for_device_id)
+                            || for_ips.iter().any(|ip| c.matches_ip(ip))
+                    })
+                });
+                return match matched_member {
+                    Some(cid) => {
+                        !i.delivered_to_ids.contains(cid)
+                            && !i.delivered_to_ids.iter().any(|d| d == for_device_id)
+                    }
+                    None => false,
+                };
+            }
+
+            match &i.peer_id {
+                None => true,
+                Some(target_id) => {
+                    if target_id == for_device_id {
+                        return true;
+                    }
+                    if let Some(pip) = i.peer_ip.as_deref() {
+                        if matches_any_ip(pip) {
+                            return true;
+                        }
+                    }
+                    if let Some(c) = contacts.iter().find(|c| &c.id == target_id) {
+                        return c.device_id.as_deref() == Some(for_device_id)
+                            || for_ips.iter().any(|ip| c.matches_ip(ip));
+                    }
+                    false
                 }
-                if let Some(c) = contacts.iter().find(|c| &c.id == target_id) {
-                    return c.device_id.as_deref() == Some(for_device_id)
-                        || for_ips.iter().any(|ip| c.matches_ip(ip));
-                }
-                false
             }
         })
         .map(|i| item_to_offer(i, cfg))
@@ -842,6 +968,10 @@ mod tests {
             peer_id: peer_id.map(str::to_string),
             peer_name: "Test".into(),
             peer_ip: peer_ip.map(str::to_string),
+            group_id: None,
+            target_contact_ids: Vec::new(),
+            delivered_to_ids: Vec::new(),
+            delivered_to_names: Vec::new(),
             status,
             created_at: 1,
             updated_at: 1,
@@ -926,5 +1056,82 @@ mod tests {
         assert!(c.matches_ip("192.168.1.42"));
         assert!(c.matches_ip("100.90.1.7"));
         assert!(!c.matches_ip("10.0.0.5"));
+    }
+
+    #[test]
+    fn vlan_pin_auth_hash_isolates_networks() {
+        let mut open = AppConfig::new_default(PathBuf::from("."));
+        assert!(open.auth_hash().is_none());
+        assert!(open.matches_auth_hash(None));
+
+        open.vlan_name = "Casa".into();
+        open.network_pin = "1234".into();
+        let h1 = open.auth_hash().expect("should have hash");
+        assert!(!open.matches_auth_hash(None));
+
+        let mut same = AppConfig::new_default(PathBuf::from("."));
+        same.vlan_name = "  casa ".into();
+        same.network_pin = "1234".into();
+        assert!(same.matches_auth_hash(Some(&h1)));
+
+        let mut wrong_pin = same.clone();
+        wrong_pin.network_pin = "9999".into();
+        assert!(!wrong_pin.matches_auth_hash(Some(&h1)));
+
+        let mut wrong_vlan = same;
+        wrong_vlan.vlan_name = "oficina".into();
+        assert!(!wrong_vlan.matches_auth_hash(Some(&h1)));
+    }
+
+    #[test]
+    fn group_item_delivers_independently_per_member() {
+        let cfg = AppConfig::new_default(PathBuf::from("."));
+        let contacts = vec![
+            Contact {
+                id: "c1".into(),
+                name: "Ana".into(),
+                ip: "192.168.1.10".into(),
+                tailscale_ip: None,
+                port: 42778,
+                icon: "sister".into(),
+                device_id: Some("d1".into()),
+                notes: "".into(),
+                favorite: false,
+                last_seen: 0,
+            },
+            Contact {
+                id: "c2".into(),
+                name: "Luis".into(),
+                ip: "192.168.1.11".into(),
+                tailscale_ip: None,
+                port: 42778,
+                icon: "pc".into(),
+                device_id: Some("d2".into()),
+                notes: "".into(),
+                favorite: false,
+                last_seen: 0,
+            },
+        ];
+
+        let mut item = make_item("grp-file", None, None, ItemStatus::Pending);
+        item.group_id = Some("g1".into());
+        item.target_contact_ids = vec!["c1".into(), "c2".into()];
+        let items = vec![item.clone()];
+
+        // Both Ana and Luis see the item initially
+        assert_eq!(collect_pending_offers(&items, &contacts, &cfg, "d1", "192.168.1.10").len(), 1);
+        assert_eq!(collect_pending_offers(&items, &contacts, &cfg, "d2", "192.168.1.11").len(), 1);
+
+        // Ana downloads & ACKs -> only Luis still sees it!
+        item.delivered_to_ids.push("c1".into());
+        item.delivered_to_names.push("Ana".into());
+        assert_eq!(item.delivery_badge(), "Parcial (1/2)");
+        let items_after_ana = vec![item.clone()];
+        assert_eq!(collect_pending_offers(&items_after_ana, &contacts, &cfg, "d1", "192.168.1.10").len(), 0);
+        assert_eq!(collect_pending_offers(&items_after_ana, &contacts, &cfg, "d2", "192.168.1.11").len(), 1);
+
+        // Luis downloads & ACKs -> complete!
+        item.delivered_to_ids.push("c2".into());
+        assert_eq!(item.delivery_badge(), "Entregado (2/2)");
     }
 }
