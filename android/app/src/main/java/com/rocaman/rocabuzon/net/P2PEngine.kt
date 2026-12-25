@@ -109,6 +109,7 @@ class P2PEngine(context: Context) {
                     lastEvent = "En cola para ${target.peerName}: $displayName"
                 }
                 emit()
+                notifyAllPeers()
                 syncAllPeers()
             }.onFailure { err ->
                 synchronized(lock) {
@@ -152,6 +153,7 @@ class P2PEngine(context: Context) {
                     lastEvent = "Carpeta en cola para ${target.peerName}: $zipName"
                 }
                 emit()
+                notifyAllPeers()
                 syncAllPeers()
             }.onFailure { err ->
                 synchronized(lock) {
@@ -196,6 +198,7 @@ class P2PEngine(context: Context) {
                 lastEvent = "Mensaje en cola para ${target.peerName}"
             }
             emit()
+            notifyAllPeers()
             syncAllPeers()
         }
     }
@@ -310,6 +313,7 @@ class P2PEngine(context: Context) {
             }
         }
         emit()
+        notifyAllPeers()
         syncNow()
     }
 
@@ -417,6 +421,35 @@ class P2PEngine(context: Context) {
                 val line = reader.readLine() ?: break
                 val req = runCatching { JSONObject(line) }.getOrNull() ?: continue
                 when (req.optString("type")) {
+                    "notify" -> {
+                        val remoteAuth = req.optString("auth_hash").takeIf { it.isNotBlank() && it != "null" }
+                        val peerId = req.optString("device_id")
+                        val peerName = req.optString("device_name")
+                        val peerIcon = req.optString("icon", "pc")
+                        val peerPort = req.optInt("tcp_port", DEFAULT_TCP_PORT)
+                        val peerTs = req.optString("tailscale_ip").takeIf { isTailscaleIp(it) }
+                            ?: if (isTailscaleIp(remoteIp)) remoteIp else null
+                        val authOk = synchronized(lock) {
+                            val ok = config.matchesAuthHash(remoteAuth)
+                            if (ok && peerId.isNotEmpty() && peerId != config.deviceId) {
+                                val now = nowUnix()
+                                discovered[peerId] = DiscoveredPeer(peerId, peerName, peerIcon, remoteIp, peerTs, peerPort, now)
+                                updateContactPresence(peerId, remoteIp, peerTs, now)
+                            }
+                            ok
+                        }
+                        if (!authOk) {
+                            sendJson(out, JSONObject().apply {
+                                put("type", "error")
+                                put("message", "PIN o subred (VLAN) incorrectos")
+                            })
+                            continue
+                        }
+                        sendJson(out, JSONObject().apply { put("type", "notify_ok") })
+                        if (remoteIp.isNotBlank()) {
+                            scope.launch { runCatching { syncWithPeer(remoteIp, peerPort) } }
+                        }
+                    }
                     "hello" -> {
                         val remoteAuth = req.optString("auth_hash").takeIf { it.isNotBlank() && it != "null" }
                         val peerId = req.optString("device_id")
@@ -918,6 +951,46 @@ class P2PEngine(context: Context) {
             }
         }
         if (changed) store.saveContacts(contacts)
+    }
+
+    private fun notifyAllPeers() {
+        val (cfg, myTs, targets) = synchronized(lock) {
+            val myId = config.deviceId
+            val seen = linkedMapOf<String, Int>()
+            for (c in contacts) {
+                if (c.deviceId == myId) continue
+                for ((ip, port) in c.endpoints()) {
+                    seen[ip] = port
+                }
+            }
+            for (p in discovered.values) {
+                if (p.deviceId == myId) continue
+                if (p.ip.isNotBlank()) seen.putIfAbsent(p.ip, p.tcpPort)
+                if (!p.tailscaleIp.isNullOrBlank()) seen.putIfAbsent(p.tailscaleIp, p.tcpPort)
+            }
+            Triple(config, tailscaleIp, seen.entries.map { it.key to it.value })
+        }
+        val payload = JSONObject().apply {
+            put("type", "notify")
+            put("version", PROTOCOL_VERSION)
+            put("device_id", cfg.deviceId)
+            put("device_name", cfg.deviceName)
+            put("icon", cfg.icon)
+            put("tcp_port", cfg.tcpPort)
+            put("tailscale_ip", myTs ?: JSONObject.NULL)
+            put("auth_hash", cfg.authHash() ?: JSONObject.NULL)
+        }
+        for ((ip, port) in targets) {
+            scope.launch {
+                runCatching {
+                    Socket().use { sock ->
+                        sock.connect(InetSocketAddress(ip, port), 900)
+                        sock.soTimeout = 900
+                        sendJson(sock.getOutputStream(), payload)
+                    }
+                }
+            }
+        }
     }
 
     private fun itemToOfferJson(item: QueueItem, cfg: AppConfig): JSONObject = JSONObject().apply {

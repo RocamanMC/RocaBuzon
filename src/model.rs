@@ -424,6 +424,18 @@ pub enum WireRequest {
         #[serde(default)]
         auth_hash: Option<String>,
     },
+    /// Aviso PUSH instantáneo ("¡tengo algo nuevo en cola!") para que el destinatario descargue en <100 ms.
+    Notify {
+        version: u32,
+        device_id: String,
+        device_name: String,
+        icon: String,
+        tcp_port: u16,
+        #[serde(default)]
+        tailscale_ip: Option<String>,
+        #[serde(default)]
+        auth_hash: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -449,6 +461,7 @@ pub enum WireResponse {
     AckOk {
         item_id: String,
     },
+    NotifyOk,
     Error {
         message: String,
     },

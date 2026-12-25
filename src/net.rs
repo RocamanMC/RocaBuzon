@@ -61,7 +61,16 @@ pub fn spawn_p2p_engine(
                     tokio::select! {
                         Some(cmd) = cmd_rx.recv() => {
                             match cmd {
-                                NetCommand::SyncNow | NetCommand::WakeUp => {
+                                NetCommand::WakeUp => {
+                                    refresh_local_addresses(&inner);
+                                    last_ip_refresh = now_unix();
+                                    let notify_inner = Arc::clone(&inner);
+                                    tokio::spawn(async move {
+                                        notify_all_peers(&notify_inner).await;
+                                    });
+                                    sync_all_peers(&inner, &event_tx, &mut last_sync_by_addr, false).await;
+                                }
+                                NetCommand::SyncNow => {
                                     refresh_local_addresses(&inner);
                                     last_ip_refresh = now_unix();
                                     sync_all_peers(&inner, &event_tx, &mut last_sync_by_addr, true).await;
@@ -149,6 +158,58 @@ async fn handle_client(
         };
 
         match req {
+            WireRequest::Notify {
+                device_id,
+                device_name,
+                icon,
+                tcp_port,
+                tailscale_ip,
+                auth_hash,
+                ..
+            } => {
+                let auth_ok = {
+                    let mut g = inner.lock().unwrap();
+                    let ok = g.snapshot.config.matches_auth_hash(auth_hash.as_deref());
+                    if ok && device_id != g.snapshot.config.device_id {
+                        let now = now_unix();
+                        let effective_ts = tailscale_ip
+                            .clone()
+                            .filter(|s| is_tailscale_ip(s))
+                            .or_else(|| is_tailscale_ip(&remote_ip).then(|| remote_ip.clone()));
+                        g.snapshot.discovered.insert(
+                            device_id.clone(),
+                            DiscoveredPeer {
+                                device_id: device_id.clone(),
+                                device_name: device_name.clone(),
+                                icon: icon.clone(),
+                                ip: remote_ip.clone(),
+                                tailscale_ip: effective_ts.clone(),
+                                tcp_port,
+                                last_seen: now,
+                            },
+                        );
+                        update_contact_presence(&mut g, &device_id, &remote_ip, effective_ts.as_deref(), now);
+                    }
+                    ok
+                };
+                if !auth_ok {
+                    send_json(
+                        &mut write_half,
+                        &WireResponse::Error {
+                            message: "PIN o subred (VLAN) incorrectos".to_string(),
+                        },
+                    )
+                    .await?;
+                    continue;
+                }
+                send_json(&mut write_half, &WireResponse::NotifyOk).await?;
+                let inner_c = Arc::clone(&inner);
+                let tx_c = event_tx.clone();
+                let pull_ip = remote_ip.clone();
+                tokio::spawn(async move {
+                    let _ = sync_with_peer(&inner_c, &tx_c, &pull_ip, tcp_port).await;
+                });
+            }
             WireRequest::Hello {
                 device_id,
                 device_name,
@@ -535,6 +596,62 @@ async fn sync_all_peers(
         }
     }
     let _ = event_tx.send(NetEvent::SnapshotUpdated(String::new()));
+}
+
+async fn notify_all_peers(inner: &Arc<Mutex<CoreInner>>) {
+    let (cfg, my_ts_ip, my_auth, targets) = {
+        let g = inner.lock().unwrap();
+        let my_id = g.snapshot.config.device_id.clone();
+        let mut seen = HashMap::<String, u16>::new();
+        for c in &g.snapshot.contacts {
+            if c.device_id.as_deref() == Some(my_id.as_str()) {
+                continue;
+            }
+            for (ip, port) in c.endpoints() {
+                seen.insert(ip, port);
+            }
+        }
+        for p in g.snapshot.discovered.values() {
+            if p.device_id == my_id {
+                continue;
+            }
+            if !p.ip.trim().is_empty() {
+                seen.entry(p.ip.clone()).or_insert(p.tcp_port);
+            }
+            if let Some(ts) = &p.tailscale_ip {
+                if !ts.trim().is_empty() {
+                    seen.entry(ts.clone()).or_insert(p.tcp_port);
+                }
+            }
+        }
+        (
+            g.snapshot.config.clone(),
+            g.snapshot.tailscale_ip.clone(),
+            g.snapshot.config.auth_hash(),
+            seen.into_iter().collect::<Vec<_>>(),
+        )
+    };
+
+    for (ip, port) in targets {
+        let req = WireRequest::Notify {
+            version: PROTOCOL_VERSION,
+            device_id: cfg.device_id.clone(),
+            device_name: cfg.device_name.clone(),
+            icon: cfg.icon.clone(),
+            tcp_port: cfg.tcp_port,
+            tailscale_ip: my_ts_ip.clone(),
+            auth_hash: my_auth.clone(),
+        };
+        tokio::spawn(async move {
+            let addr = format!("{ip}:{port}");
+            if let Ok(Ok(stream)) =
+                tokio::time::timeout(Duration::from_millis(900), TcpStream::connect(&addr)).await
+            {
+                let (_, mut write_half) = stream.into_split();
+                let _ = send_json(&mut write_half, &req).await;
+            }
+        });
+    }
 }
 
 async fn sync_with_peer(
