@@ -304,6 +304,23 @@ class P2PEngine(context: Context) {
         emit()
     }
 
+    fun clearHistory(): Int {
+        val removed = synchronized(lock) {
+            val before = items.size
+            items.removeAll { it.status == ItemStatus.Delivered || it.status == ItemStatus.Received }
+            val count = before - items.size
+            store.saveQueue(items)
+            lastEvent = if (count > 0) {
+                "Historial limpiado ($count elemento/s)"
+            } else {
+                "No hay elementos completados para limpiar"
+            }
+            count
+        }
+        emit()
+        return removed
+    }
+
     fun retryItem(id: String) {
         synchronized(lock) {
             val idx = items.indexOfFirst { it.id == id }

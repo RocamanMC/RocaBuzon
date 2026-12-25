@@ -1734,6 +1734,28 @@ impl RocaBuzonApp {
                                         "{pending_count} en cola · {delivered_count} entregados · {received_count} recibidos"
                                     )),
                             )
+                            .when(delivered_count + received_count > 0, |this| {
+                                this.child(
+                                    div()
+                                        .id("btn-clear-history")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(0x2a1b22))
+                                        .border_1()
+                                        .border_color(rgb(0x522938))
+                                        .text_xs()
+                                        .text_color(rgb(ACCENT_ROSE))
+                                        .cursor_pointer()
+                                        .whitespace_nowrap()
+                                        .hover(|s| s.bg(rgb(0x3f202d)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let _ = this.core.clear_history();
+                                            this.refresh(cx);
+                                        }))
+                                        .child("Limpiar historial"),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("search-box")
@@ -1854,11 +1876,23 @@ impl RocaBuzonApp {
 
     fn render_item_card(&self, item: QueueItem, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let is_out = item.direction == ItemDirection::Outgoing;
-        let kind_icon = match (item.direction, item.kind) {
-            (ItemDirection::Outgoing, ItemKind::File) => "📤",
-            (ItemDirection::Outgoing, ItemKind::Message) => "✉️",
-            (ItemDirection::Incoming, ItemKind::File) => "📥",
-            (ItemDirection::Incoming, ItemKind::Message) => "💬",
+        let is_img_item = item.kind == ItemKind::File
+            && item
+                .file_path
+                .as_ref()
+                .is_some_and(|p| is_image_path(p));
+        let has_url_item = item.kind == ItemKind::Message
+            && item
+                .message_text
+                .as_deref()
+                .is_some_and(|t| extract_first_url(t).is_some());
+        let (badge_txt, badge_bg, badge_fg) = match (is_img_item, has_url_item, item.direction, item.kind) {
+            (true, _, _, _) => ("IMG", 0x162f4f, 0x60a5fa),
+            (_, true, _, _) => ("URL", 0x18344c, 0x38bdf8),
+            (_, _, ItemDirection::Outgoing, ItemKind::File) => ("↑", 0x1f2d45, ACCENT_BLUE),
+            (_, _, ItemDirection::Incoming, ItemKind::File) => ("↓", 0x12352c, ACCENT_EMERALD),
+            (_, _, ItemDirection::Outgoing, ItemKind::Message) => ("TXT", 0x2a2442, 0xa78bfa),
+            (_, _, ItemDirection::Incoming, ItemKind::Message) => ("MSG", 0x173242, 0x22d3ee),
         };
         let (status_bg, status_fg) = match item.status {
             ItemStatus::Pending => (0x3a2b12, ACCENT_AMBER),
@@ -1921,12 +1955,17 @@ impl RocaBuzonApp {
                             .w(px(38.0))
                             .h(px(38.0))
                             .rounded_lg()
-                            .bg(rgb(0x232d3f))
+                            .bg(rgb(badge_bg))
+                            .border_1()
+                            .border_color(rgb(BORDER))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_lg()
-                            .child(kind_icon),
+                            .flex_shrink_0()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(badge_fg))
+                            .child(badge_txt),
                     )
                     .child(
                         div()

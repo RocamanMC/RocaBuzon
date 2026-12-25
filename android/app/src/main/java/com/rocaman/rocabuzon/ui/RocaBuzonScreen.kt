@@ -80,6 +80,7 @@ fun RocaBuzonScreen(
     onOpenUrl: (String) -> Unit,
     onRetryItem: (String) -> Unit,
     onDeleteItem: (String) -> Unit,
+    onClearHistory: () -> Unit,
     onUpdateConfig: (String, String, Boolean, String, String) -> Unit,
     onForceExit: () -> Unit
 ) {
@@ -342,13 +343,18 @@ fun RocaBuzonScreen(
                     Spacer(Modifier.height(6.dp))
                 }
 
-                // Filter chips
+                val historyCount = remember(snapshot.items) {
+                    snapshot.items.count { it.status == ItemStatus.Delivered || it.status == ItemStatus.Received }
+                }
+
+                // Filter chips + Clear history
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     StatusFilter.entries.forEach { f ->
                         val active = statusFilter == f
@@ -365,6 +371,31 @@ fun RocaBuzonScreen(
                                 color = if (active) TextPrimary else TextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                    if (historyCount > 0) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xFF2A1B22))
+                                .border(1.dp, Color(0xFF522938), RoundedCornerShape(20.dp))
+                                .clickable { onClearHistory() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Default.DeleteSweep,
+                                contentDescription = "Limpiar historial",
+                                tint = AccentRose,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "Limpiar",
+                                color = AccentRose,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -881,14 +912,18 @@ private fun ItemCard(
         ItemStatus.Failed -> AccentRose
     }
     val isImage = item.kind == ItemKind.File && item.filePath != null && isImagePath(item.filePath)
-    val emoji = when {
-        isImage -> "🖼️"
-        item.direction == ItemDirection.Outgoing && item.kind == ItemKind.File -> "📤"
-        item.direction == ItemDirection.Outgoing && item.kind == ItemKind.Message -> "✉️"
-        item.direction == ItemDirection.Incoming && item.kind == ItemKind.File -> "📥"
-        else -> "💬"
-    }
     val foundUrl = remember(item.messageText) { item.messageText?.let(::extractFirstUrl) }
+    val (itemIcon, iconTint, iconBg) = when {
+        isImage -> Triple(Icons.Default.Image, Color(0xFF60A5FA), Color(0xFF162F4F))
+        foundUrl != null -> Triple(Icons.Default.Link, Color(0xFF38BDF8), Color(0xFF18344C))
+        item.direction == ItemDirection.Outgoing && item.kind == ItemKind.File ->
+            Triple(Icons.Default.UploadFile, AccentBlue, Color(0xFF1F2D45))
+        item.direction == ItemDirection.Incoming && item.kind == ItemKind.File ->
+            Triple(Icons.Default.FileDownload, AccentEmerald, Color(0xFF12352C))
+        item.direction == ItemDirection.Outgoing && item.kind == ItemKind.Message ->
+            Triple(Icons.Default.ChatBubbleOutline, Color(0xFFA78BDA), Color(0xFF2A2442))
+        else -> Triple(Icons.Default.Forum, Color(0xFF22D3EE), Color(0xFF173242))
+    }
 
     Column(
         modifier = Modifier
@@ -902,7 +937,21 @@ private fun ItemCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(emoji, fontSize = 22.sp)
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconBg)
+                    .border(1.dp, BorderCol, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    itemIcon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1202,7 +1251,12 @@ private fun ContactCard(
                 .background(Color(0xFF232F44)),
             contentAlignment = Alignment.Center
         ) {
-            Text(iconGlyph(contact.icon), fontSize = 18.sp)
+            Icon(
+                presetIconVector(contact.icon),
+                contentDescription = null,
+                tint = AccentBlue,
+                modifier = Modifier.size(20.dp)
+            )
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1643,11 +1697,43 @@ private fun IconPicker(selected: String, onSelect: (String) -> Unit) {
                         .clickable { onSelect(key) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(iconGlyph(key), fontSize = 18.sp)
+                    Icon(
+                        presetIconVector(key),
+                        contentDescription = null,
+                        tint = if (active) Color(0xFF93C5FD) else TextSecondary,
+                        modifier = Modifier.size(19.dp)
+                    )
                 }
             }
         }
     }
+}
+
+private fun presetIconVector(key: String): ImageVector = when (key) {
+    "pc" -> Icons.Default.DesktopWindows
+    "laptop" -> Icons.Default.Laptop
+    "phone" -> Icons.Default.PhoneAndroid
+    "tablet" -> Icons.Default.TabletAndroid
+    "server" -> Icons.Default.Dns
+    "sister", "person" -> Icons.Default.Person
+    "family" -> Icons.Default.Group
+    "home" -> Icons.Default.Home
+    "work" -> Icons.Default.Work
+    "gaming" -> Icons.Default.SportsEsports
+    "tv" -> Icons.Default.Tv
+    "star" -> Icons.Default.Star
+    "heart" -> Icons.Default.Favorite
+    "box" -> Icons.Default.Inbox
+    "rocket" -> Icons.Default.RocketLaunch
+    "cloud" -> Icons.Default.Cloud
+    "music" -> Icons.Default.MusicNote
+    "camera" -> Icons.Default.PhotoCamera
+    "cat", "dog" -> Icons.Default.Pets
+    "coffee" -> Icons.Default.LocalCafe
+    "bolt" -> Icons.Default.Bolt
+    "shield" -> Icons.Default.Security
+    "folder" -> Icons.Default.Folder
+    else -> Icons.Default.Devices
 }
 
 @Composable

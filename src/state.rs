@@ -335,6 +335,22 @@ impl SharedCore {
         Ok(())
     }
 
+    pub fn clear_history(&self) -> Result<usize> {
+        let mut g = self.inner.lock().unwrap();
+        let before = g.snapshot.items.len();
+        g.snapshot.items.retain(|i| {
+            !matches!(i.status, ItemStatus::Delivered | ItemStatus::Received)
+        });
+        let removed = before.saturating_sub(g.snapshot.items.len());
+        g.store.save_queue(&g.snapshot.items)?;
+        g.snapshot.last_event = Some(if removed > 0 {
+            format!("Historial limpiado ({removed} elemento/s)")
+        } else {
+            "No hay elementos completados para limpiar".to_string()
+        });
+        Ok(removed)
+    }
+
     pub fn retry_item(&self, item_id: &str) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
         if let Some(item) = g.snapshot.items.iter_mut().find(|i| i.id == item_id) {

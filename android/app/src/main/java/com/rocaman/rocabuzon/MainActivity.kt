@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
                 onOpenUrl = { url -> openUrl(url) },
                 onRetryItem = { id -> engine.retryItem(id) },
                 onDeleteItem = { id -> engine.deleteItem(id) },
+                onClearHistory = { engine.clearHistory() },
                 onUpdateConfig = { name, icon, auto, vlan, pin -> engine.updateConfig(name, icon, auto, vlan, pin) },
                 onForceExit = { finish() }
             )
