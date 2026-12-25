@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="received" path="received/" />
+    <files-path name="outbox" path="outbox/" />
+    <external-path name="downloads" path="Download/RocaBuzon/" />
+</paths>

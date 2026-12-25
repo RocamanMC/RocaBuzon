@@ -1,0 +1,2367 @@
+use crate::model::{
+    AppSnapshot, Contact, ICON_PRESETS, ItemDirection, ItemKind, ItemStatus, NetEvent, QueueItem,
+    StatusFilter, format_bytes, format_relative_time, icon_glyph, now_unix,
+};
+use crate::state::SharedCore;
+use gpui::{
+    App, Context, ExternalPaths, FocusHandle, Focusable, Image, ImageFormat, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
+    Styled, Window, div, img, prelude::FluentBuilder, px, rgb,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+// Palette
+const BG_MAIN: u32 = 0x0d1117;
+const BG_SIDEBAR: u32 = 0x131922;
+const BG_CARD: u32 = 0x19212e;
+const BG_CARD_HOVER: u32 = 0x202a3a;
+const BG_INPUT: u32 = 0x0f151e;
+const BG_MODAL: u32 = 0x161d28;
+const BORDER: u32 = 0x273245;
+const BORDER_FOCUS: u32 = 0x3b82f6;
+const TEXT_PRIMARY: u32 = 0xe6edf3;
+const TEXT_SECONDARY: u32 = 0x9aa6b8;
+const TEXT_MUTED: u32 = 0x64748b;
+const ACCENT_BLUE: u32 = 0x3b82f6;
+const ACCENT_BLUE_HOVER: u32 = 0x2563eb;
+const ACCENT_EMERALD: u32 = 0x10b981;
+const ACCENT_AMBER: u32 = 0xf59e0b;
+const ACCENT_ROSE: u32 = 0xf43f5e;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveField {
+    Search,
+    ContactName,
+    ContactIp,
+    ContactTailscaleIp,
+    ContactPort,
+    ContactNotes,
+    MessageText,
+    SettingsName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PendingPayload {
+    Files(Vec<PathBuf>),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ModalKind {
+    None,
+    ContactForm { editing_id: Option<String> },
+    MessageForm,
+    RecipientPicker,
+    SettingsForm,
+}
+
+pub struct RocaBuzonApp {
+    core: Arc<SharedCore>,
+    snapshot: AppSnapshot,
+    logo_image: Arc<Image>,
+    selected_contact_id: Option<String>,
+    status_filter: StatusFilter,
+    search_query: String,
+
+    modal: ModalKind,
+    active_field: Option<ActiveField>,
+    focus_handle: FocusHandle,
+
+    // Contact form state
+    form_name: String,
+    form_ip: String,
+    form_tailscale_ip: String,
+    form_port: String,
+    form_icon: String,
+    form_notes: String,
+    form_error: Option<String>,
+
+    // Message form state
+    msg_target_id: Option<String>,
+    msg_text: String,
+
+    // Staged content ("choose content first -> then recipient")
+    pending_payload: Option<PendingPayload>,
+
+    // Settings form state
+    cfg_name: String,
+    cfg_icon: String,
+    cfg_download_dir: PathBuf,
+    cfg_auto_sync: bool,
+}
+
+impl Focusable for RocaBuzonApp {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl RocaBuzonApp {
+    pub fn new(
+        core: Arc<SharedCore>,
+        event_rx: mpsc::UnboundedReceiver<NetEvent>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let snapshot = core.snapshot();
+        let cfg = snapshot.config.clone();
+        let focus_handle = cx.focus_handle();
+
+        // Poll lightweight network events without blocking GPUI.
+        let core_poll = Arc::clone(&core);
+        let mut rx = event_rx;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let mut dirty = false;
+                while let Ok(_evt) = rx.try_recv() {
+                    dirty = true;
+                }
+                if dirty {
+                    let snap = core_poll.snapshot();
+                    let _ = this.update(cx, |view, cx| {
+                        view.snapshot = snap;
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+
+        let logo_image = Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            include_bytes!("../assets/rocabuzon_icon.png").to_vec(),
+        ));
+
+        Self {
+            core,
+            snapshot,
+            logo_image,
+            selected_contact_id: None,
+            status_filter: StatusFilter::All,
+            search_query: String::new(),
+            modal: ModalKind::None,
+            active_field: None,
+            focus_handle,
+            form_name: String::new(),
+            form_ip: String::new(),
+            form_tailscale_ip: String::new(),
+            form_port: cfg.tcp_port.to_string(),
+            form_icon: "sister".to_string(),
+            form_notes: String::new(),
+            form_error: None,
+            msg_target_id: None,
+            msg_text: String::new(),
+            pending_payload: None,
+            cfg_name: cfg.device_name,
+            cfg_icon: cfg.icon,
+            cfg_download_dir: cfg.download_dir,
+            cfg_auto_sync: cfg.auto_sync,
+        }
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.snapshot = self.core.snapshot();
+        cx.notify();
+    }
+
+    fn is_contact_online(&self, contact: &Contact) -> bool {
+        let now = now_unix();
+        if let Some(id) = &contact.device_id {
+            if let Some(p) = self.snapshot.discovered.get(id) {
+                if now.saturating_sub(p.last_seen) <= 65 {
+                    return true;
+                }
+            }
+        }
+        self.snapshot
+            .discovered
+            .values()
+            .any(|p| {
+                (contact.matches_ip(&p.ip)
+                    || p.tailscale_ip
+                        .as_deref()
+                        .is_some_and(|ts| contact.matches_ip(ts)))
+                    && now.saturating_sub(p.last_seen) <= 65
+            })
+    }
+
+    fn open_add_contact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal = ModalKind::ContactForm { editing_id: None };
+        self.form_name.clear();
+        self.form_ip.clear();
+        self.form_tailscale_ip.clear();
+        self.form_port = self.snapshot.config.tcp_port.to_string();
+        self.form_icon = "sister".to_string();
+        self.form_notes.clear();
+        self.form_error = None;
+        self.active_field = Some(ActiveField::ContactName);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn open_edit_contact(&mut self, contact: Contact, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal = ModalKind::ContactForm {
+            editing_id: Some(contact.id),
+        };
+        self.form_name = contact.name;
+        self.form_ip = contact.ip;
+        self.form_tailscale_ip = contact.tailscale_ip.unwrap_or_default();
+        self.form_port = contact.port.to_string();
+        self.form_icon = contact.icon;
+        self.form_notes = contact.notes;
+        self.form_error = None;
+        self.active_field = Some(ActiveField::ContactName);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn open_message_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.modal = ModalKind::MessageForm;
+        self.msg_target_id = self.selected_contact_id.clone();
+        self.msg_text.clear();
+        self.form_error = None;
+        self.active_field = Some(ActiveField::MessageText);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn open_settings_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cfg = self.snapshot.config.clone();
+        self.cfg_name = cfg.device_name;
+        self.cfg_icon = cfg.icon;
+        self.cfg_download_dir = cfg.download_dir;
+        self.cfg_auto_sync = cfg.auto_sync;
+        self.form_error = None;
+        self.modal = ModalKind::SettingsForm;
+        self.active_field = Some(ActiveField::SettingsName);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn submit_contact(&mut self, cx: &mut Context<Self>) {
+        let port = self.form_port.trim().parse::<u16>().unwrap_or(self.snapshot.config.tcp_port);
+        let editing_id = match &self.modal {
+            ModalKind::ContactForm { editing_id } => editing_id.clone(),
+            _ => None,
+        };
+        let existing_meta = editing_id
+            .as_ref()
+            .and_then(|id| self.snapshot.contacts.iter().find(|c| &c.id == id))
+            .map(|c| (c.device_id.clone(), c.favorite, c.last_seen));
+
+        let contact = Contact {
+            id: editing_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            name: self.form_name.clone(),
+            ip: self.form_ip.clone(),
+            tailscale_ip: {
+                let ts = self.form_tailscale_ip.trim();
+                (!ts.is_empty()).then(|| ts.to_string())
+            },
+            port,
+            icon: self.form_icon.clone(),
+            device_id: existing_meta.as_ref().and_then(|m| m.0.clone()),
+            notes: self.form_notes.clone(),
+            favorite: existing_meta.as_ref().map(|m| m.1).unwrap_or(false),
+            last_seen: existing_meta.as_ref().map(|m| m.2).unwrap_or(0),
+        };
+        match self.core.save_contact(contact) {
+            Ok(()) => {
+                self.modal = ModalKind::None;
+                self.active_field = None;
+                self.form_error = None;
+                self.refresh(cx);
+            }
+            Err(e) => {
+                self.form_error = Some(e.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    fn submit_message(&mut self, cx: &mut Context<Self>) {
+        let trimmed = self.msg_text.trim().to_string();
+        if trimmed.is_empty() {
+            self.form_error = Some("El texto no puede estar vacío".to_string());
+            cx.notify();
+            return;
+        }
+        self.pending_payload = Some(PendingPayload::Text(trimmed));
+        self.msg_text.clear();
+        self.form_error = None;
+        self.active_field = None;
+        self.modal = ModalKind::RecipientPicker;
+        cx.notify();
+    }
+
+    fn confirm_pending_send(&mut self, target_id: Option<String>, cx: &mut Context<Self>) {
+        let Some(payload) = self.pending_payload.take() else {
+            self.modal = ModalKind::None;
+            cx.notify();
+            return;
+        };
+        match payload {
+            PendingPayload::Files(paths) => {
+                let mut count = 0usize;
+                for path in paths {
+                    if self.core.enqueue_file(path, target_id.clone()).is_ok() {
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    self.core
+                        .set_event(format!("{count} archivo(s) añadidos a la cola de salida"));
+                }
+            }
+            PendingPayload::Text(text) => {
+                let _ = self.core.enqueue_message(text, target_id);
+            }
+        }
+        self.modal = ModalKind::None;
+        self.active_field = None;
+        self.refresh(cx);
+    }
+
+    fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        if let Some(item) = cx.read_from_clipboard() {
+            if let Some(text) = item.text() {
+                let trimmed = text.trim().to_string();
+                if !trimmed.is_empty() {
+                    self.pending_payload = Some(PendingPayload::Text(trimmed));
+                    self.modal = ModalKind::RecipientPicker;
+                    self.active_field = None;
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        self.core
+            .set_event("El portapapeles está vacío o no contiene texto");
+        self.refresh(cx);
+    }
+
+    fn pick_and_send_folder(&mut self, cx: &mut Context<Self>) {
+        let core = Arc::clone(&self.core);
+        cx.spawn(async move |this, cx| {
+            let folder = cx
+                .background_executor()
+                .spawn(async move {
+                    rfd::FileDialog::new()
+                        .set_title("Seleccionar carpeta para enviar en RocaBuzon")
+                        .pick_folder()
+                })
+                .await;
+            let Some(folder_path) = folder else { return };
+
+            core.set_event("Comprimiendo carpeta...");
+            let snap_busy = core.snapshot();
+            let _ = this.update(cx, |view, cx| {
+                view.snapshot = snap_busy;
+                cx.notify();
+            });
+
+            let zipped = cx
+                .background_executor()
+                .spawn(async move {
+                    let name = folder_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("carpeta");
+                    let safe_name = name.replace('\'', "_");
+                    let dest = std::env::temp_dir().join(format!("{safe_name}.zip"));
+                    let src_str = folder_path.to_string_lossy().replace('\'', "''");
+                    let dest_str = dest.to_string_lossy().replace('\'', "''");
+                    let mut cmd = std::process::Command::new("powershell");
+                    cmd.args([
+                        "-NoProfile",
+                        "-Command",
+                        &format!(
+                            "Compress-Archive -Path '{src_str}\\*' -DestinationPath '{dest_str}' -Force"
+                        ),
+                    ]);
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x0800_0000);
+                    }
+                    match cmd.status() {
+                        Ok(st) if st.success() && dest.exists() => Ok(dest),
+                        _ => Err("No se pudo comprimir la carpeta".to_string()),
+                    }
+                })
+                .await;
+
+            match zipped {
+                Ok(zip_path) => {
+                    let _ = this.update(cx, |view, cx| {
+                        view.pending_payload = Some(PendingPayload::Files(vec![zip_path]));
+                        view.modal = ModalKind::RecipientPicker;
+                        view.active_field = None;
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    core.set_event(err);
+                    let snap = core.snapshot();
+                    let _ = this.update(cx, |view, cx| {
+                        view.snapshot = snap;
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn submit_settings(&mut self, cx: &mut Context<Self>) {
+        let mut cfg = self.snapshot.config.clone();
+        let name = self.cfg_name.trim();
+        if !name.is_empty() {
+            cfg.device_name = name.to_string();
+        }
+        cfg.icon = self.cfg_icon.clone();
+        cfg.download_dir = self.cfg_download_dir.clone();
+        cfg.auto_sync = self.cfg_auto_sync;
+        match self.core.update_config(cfg) {
+            Ok(()) => {
+                self.modal = ModalKind::None;
+                self.active_field = None;
+                self.refresh(cx);
+            }
+            Err(e) => {
+                self.form_error = Some(e.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    fn handle_dropped_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        let has_dir = paths.iter().any(|p| p.is_dir());
+        if !has_dir {
+            self.pending_payload = Some(PendingPayload::Files(paths));
+            self.modal = ModalKind::RecipientPicker;
+            self.active_field = None;
+            cx.notify();
+            return;
+        }
+
+        // If any dropped item is a folder, zip it in the background and then open the recipient picker.
+        let core = Arc::clone(&self.core);
+        core.set_event("Preparando carpeta(s) arrastrada(s)...");
+        self.refresh(cx);
+        cx.spawn(async move |this, cx| {
+            let resolved = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut out = Vec::new();
+                    for path in paths {
+                        if path.is_dir() {
+                            let name = path
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("carpeta");
+                            let safe_name = name.replace('\'', "_");
+                            let dest = std::env::temp_dir().join(format!("{safe_name}.zip"));
+                            let src_str = path.to_string_lossy().replace('\'', "''");
+                            let dest_str = dest.to_string_lossy().replace('\'', "''");
+                            let mut cmd = std::process::Command::new("powershell");
+                            cmd.args([
+                                "-NoProfile",
+                                "-Command",
+                                &format!(
+                                    "Compress-Archive -Path '{src_str}\\*' -DestinationPath '{dest_str}' -Force"
+                                ),
+                            ]);
+                            #[cfg(windows)]
+                            {
+                                use std::os::windows::process::CommandExt;
+                                cmd.creation_flags(0x0800_0000);
+                            }
+                            if cmd.status().is_ok_and(|st| st.success()) && dest.exists() {
+                                out.push(dest);
+                            }
+                        } else if path.is_file() {
+                            out.push(path);
+                        }
+                    }
+                    out
+                })
+                .await;
+
+            if !resolved.is_empty() {
+                let _ = this.update(cx, |view, cx| {
+                    view.pending_payload = Some(PendingPayload::Files(resolved));
+                    view.modal = ModalKind::RecipientPicker;
+                    view.active_field = None;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn pick_and_send_files(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let files = cx
+                .background_executor()
+                .spawn(async move {
+                    rfd::FileDialog::new()
+                        .set_title("Seleccionar archivos para enviar en RocaBuzon")
+                        .pick_files()
+                })
+                .await;
+            if let Some(paths) = files {
+                if !paths.is_empty() {
+                    let _ = this.update(cx, |view, cx| {
+                        view.pending_payload = Some(PendingPayload::Files(paths));
+                        view.modal = ModalKind::RecipientPicker;
+                        view.active_field = None;
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn pick_download_folder(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let folder = cx
+                .background_executor()
+                .spawn(async move {
+                    rfd::FileDialog::new()
+                        .set_title("Carpeta donde guardar archivos recibidos")
+                        .pick_folder()
+                })
+                .await;
+            if let Some(path) = folder {
+                let _ = this.update(cx, |view, cx| {
+                    view.cfg_download_dir = path;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let mods = &event.keystroke.modifiers;
+
+        if key == "escape" {
+            if self.modal != ModalKind::None {
+                self.modal = ModalKind::None;
+                self.active_field = None;
+                cx.notify();
+            } else if self.active_field == Some(ActiveField::Search) {
+                self.active_field = None;
+                cx.notify();
+            }
+            return;
+        }
+
+        let Some(field) = self.active_field else {
+            return;
+        };
+
+        // Paste support (Ctrl+V / Cmd+V)
+        if (mods.control || mods.platform) && key == "v" {
+            if let Some(item) = cx.read_from_clipboard() {
+                if let Some(text) = item.text() {
+                    let clean = text.replace('\r', "");
+                    self.push_to_active_field(field, &clean);
+                    cx.notify();
+                }
+            }
+            return;
+        }
+
+        match key {
+            "backspace" => {
+                self.pop_from_active_field(field);
+                cx.notify();
+            }
+            "enter" => match field {
+                ActiveField::ContactName
+                | ActiveField::ContactIp
+                | ActiveField::ContactTailscaleIp
+                | ActiveField::ContactPort
+                | ActiveField::ContactNotes => self.submit_contact(cx),
+                ActiveField::MessageText if !mods.shift => self.submit_message(cx),
+                ActiveField::MessageText => {
+                    self.msg_text.push('\n');
+                    cx.notify();
+                }
+                ActiveField::SettingsName => self.submit_settings(cx),
+                ActiveField::Search => {}
+            },
+            "tab" => {
+                self.active_field = match field {
+                    ActiveField::ContactName => Some(ActiveField::ContactIp),
+                    ActiveField::ContactIp => Some(ActiveField::ContactTailscaleIp),
+                    ActiveField::ContactTailscaleIp => Some(ActiveField::ContactPort),
+                    ActiveField::ContactPort => Some(ActiveField::ContactNotes),
+                    ActiveField::ContactNotes => Some(ActiveField::ContactName),
+                    other => Some(other),
+                };
+                cx.notify();
+            }
+            "space" => {
+                self.push_to_active_field(field, " ");
+                cx.notify();
+            }
+            _ => {
+                if !mods.control && !mods.alt && !mods.platform {
+                    if let Some(kc) = &event.keystroke.key_char {
+                        self.push_to_active_field(field, kc);
+                        cx.notify();
+                    } else if key.chars().count() == 1 {
+                        self.push_to_active_field(field, key);
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    fn push_to_active_field(&mut self, field: ActiveField, text: &str) {
+        match field {
+            ActiveField::Search => self.search_query.push_str(text),
+            ActiveField::ContactName => self.form_name.push_str(text),
+            ActiveField::ContactIp => self.form_ip.push_str(text),
+            ActiveField::ContactTailscaleIp => self.form_tailscale_ip.push_str(text),
+            ActiveField::ContactPort => self.form_port.push_str(text),
+            ActiveField::ContactNotes => self.form_notes.push_str(text),
+            ActiveField::MessageText => self.msg_text.push_str(text),
+            ActiveField::SettingsName => self.cfg_name.push_str(text),
+        }
+    }
+
+    fn pop_from_active_field(&mut self, field: ActiveField) {
+        match field {
+            ActiveField::Search => {
+                self.search_query.pop();
+            }
+            ActiveField::ContactName => {
+                self.form_name.pop();
+            }
+            ActiveField::ContactIp => {
+                self.form_ip.pop();
+            }
+            ActiveField::ContactTailscaleIp => {
+                self.form_tailscale_ip.pop();
+            }
+            ActiveField::ContactPort => {
+                self.form_port.pop();
+            }
+            ActiveField::ContactNotes => {
+                self.form_notes.pop();
+            }
+            ActiveField::MessageText => {
+                self.msg_text.pop();
+            }
+            ActiveField::SettingsName => {
+                self.cfg_name.pop();
+            }
+        }
+    }
+
+    fn filtered_items(&self) -> Vec<QueueItem> {
+        let query = self.search_query.trim().to_lowercase();
+        let selected_contact = self
+            .selected_contact_id
+            .as_ref()
+            .and_then(|id| self.snapshot.contacts.iter().find(|c| &c.id == id));
+
+        self.snapshot
+            .items
+            .iter()
+            .filter(|item| match self.status_filter {
+                StatusFilter::All => true,
+                StatusFilter::Pending => item.status == ItemStatus::Pending,
+                StatusFilter::Delivered => item.status == ItemStatus::Delivered,
+                StatusFilter::Received => item.direction == ItemDirection::Incoming,
+                StatusFilter::Outgoing => item.direction == ItemDirection::Outgoing,
+            })
+            .filter(|item| {
+                let Some(contact) = selected_contact else {
+                    return true;
+                };
+                item.peer_id.as_deref() == Some(contact.id.as_str())
+                    || (contact.device_id.is_some()
+                        && item.peer_id.as_deref() == contact.device_id.as_deref())
+                    || item.peer_ip.as_deref() == Some(contact.ip.as_str())
+                    || item.peer_name == contact.name
+            })
+            .filter(|item| {
+                if query.is_empty() {
+                    return true;
+                }
+                item.title.to_lowercase().contains(&query)
+                    || item.peer_name.to_lowercase().contains(&query)
+                    || item
+                        .peer_ip
+                        .as_deref()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&query)
+                    || item
+                        .message_text
+                        .as_deref()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains(&query)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let cfg = &self.snapshot.config;
+        let local_ip = &self.snapshot.local_ip;
+
+        // Discovered peers not already saved in contacts
+        let unsaved_peers: Vec<_> = self
+            .snapshot
+            .discovered
+            .values()
+            .filter(|p| {
+                !self
+                    .snapshot
+                    .contacts
+                    .iter()
+                    .any(|c| c.device_id.as_deref() == Some(p.device_id.as_str()) || c.ip == p.ip)
+            })
+            .cloned()
+            .collect();
+
+        let all_selected = self.selected_contact_id.is_none();
+
+        div()
+            .w(px(268.0))
+            .flex_shrink_0()
+            .h_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG_SIDEBAR))
+            .border_r_1()
+            .border_color(rgb(BORDER))
+            .child(
+                // Brand header
+                div()
+                    .px_4()
+                    .pt_4()
+                    .pb_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2p5()
+                            .child(
+                                img(Arc::clone(&self.logo_image))
+                                    .w(px(34.0))
+                                    .h(px(34.0))
+                                    .rounded_lg(),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("RocaBuzon"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(ACCENT_EMERALD))
+                                            .child(if self.snapshot.tailscale_ip.is_some() {
+                                                "● P2P Wi-Fi + Tailscale"
+                                            } else {
+                                                "● P2P red local"
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("btn-settings")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings_modal(window, cx);
+                            }))
+                            .child("Ajustes"),
+                    ),
+            )
+            // My device card
+            .child(
+                div().px_3().pb_3().child(
+                    div()
+                        .p_3()
+                        .rounded_lg()
+                        .bg(rgb(BG_CARD))
+                        .border_1()
+                        .border_color(rgb(BORDER))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .w(px(36.0))
+                                .h(px(36.0))
+                                .rounded_full()
+                                .bg(rgb(0x1e3a5f))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_base()
+                                .child(icon_glyph(&cfg.icon)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("Este equipo"),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(cfg.device_name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(format!("LAN: {local_ip}:{}", cfg.tcp_port)),
+                                )
+                                .when_some(self.snapshot.tailscale_ip.clone(), |this, ts_ip| {
+                                    this.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(ACCENT_BLUE))
+                                            .child(format!("TS: {ts_ip}:{}", cfg.tcp_port)),
+                                    )
+                                }),
+                        ),
+                ),
+            )
+            // Contacts section header
+            .child(
+                div()
+                    .px_4()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(TEXT_MUTED))
+                            .child("DISPOSITIVOS GUARDADOS"),
+                    )
+                    .child(
+                        div()
+                            .id("btn-add-contact")
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .bg(rgb(ACCENT_BLUE))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_add_contact(window, cx);
+                            }))
+                            .child("+ Añadir"),
+                    ),
+            )
+            // Contacts list
+            .child(
+                div()
+                    .id("sidebar-scroll")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    // "Todos" row
+                    .child(
+                        div()
+                            .id("contact-all")
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .bg(rgb(if all_selected { 0x1e2b42 } else { BG_SIDEBAR }))
+                            .border_1()
+                            .border_color(rgb(if all_selected { ACCENT_BLUE } else { BG_SIDEBAR }))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.selected_contact_id = None;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().text_sm().child("🗂"))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("Todos los equipos"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child(format!("{}", self.snapshot.items.len())),
+                            ),
+                    )
+                    .children(self.snapshot.contacts.iter().map(|contact| {
+                        let c = contact.clone();
+                        let c_edit = contact.clone();
+                        let c_del_id = contact.id.clone();
+                        let c_sel_id = contact.id.clone();
+                        let selected = self.selected_contact_id.as_deref() == Some(&contact.id);
+                        let online = self.is_contact_online(contact);
+                        let dot_color = if online { ACCENT_EMERALD } else { TEXT_MUTED };
+
+                        div()
+                            .id(SharedString::from(format!("contact-{}", contact.id)))
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .cursor_pointer()
+                            .bg(rgb(if selected { 0x1e2b42 } else { BG_SIDEBAR }))
+                            .border_1()
+                            .border_color(rgb(if selected { ACCENT_BLUE } else { BG_SIDEBAR }))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.selected_contact_id = Some(c_sel_id.clone());
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .w(px(30.0))
+                                            .h(px(30.0))
+                                            .rounded_full()
+                                            .bg(rgb(0x232f44))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_sm()
+                                            .child(icon_glyph(&c.icon)),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .overflow_hidden()
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(rgb(dot_color))
+                                                            .child("●"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(c.name.clone()),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .child(match (
+                                                        c.ip.trim().is_empty(),
+                                                        c.normalized_tailscale_ip(),
+                                                    ) {
+                                                        (false, Some(ts)) => {
+                                                            format!("{} · TS {}", c.ip, ts)
+                                                        }
+                                                        (false, None) => {
+                                                            format!("{}:{}", c.ip, c.port)
+                                                        }
+                                                        (true, Some(ts)) => {
+                                                            format!("TS {ts}:{}", c.port)
+                                                        }
+                                                        (true, None) => format!(":{}", c.port),
+                                                    }),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("edit-{}", c.id)))
+                                            .px_1()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .hover(|s| {
+                                                s.bg(rgb(0x2e3b52)).text_color(rgb(TEXT_PRIMARY))
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_edit_contact(c_edit.clone(), window, cx);
+                                            }))
+                                            .child("✎"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("del-{}", c.id)))
+                                            .px_1()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .hover(|s| {
+                                                s.bg(rgb(0x4a1d28)).text_color(rgb(ACCENT_ROSE))
+                                            })
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if this.selected_contact_id.as_deref()
+                                                    == Some(&c_del_id)
+                                                {
+                                                    this.selected_contact_id = None;
+                                                }
+                                                let _ = this.core.delete_contact(&c_del_id);
+                                                this.refresh(cx);
+                                            }))
+                                            .child("×"),
+                                    ),
+                            )
+                    }))
+                    .when(self.snapshot.contacts.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .px_3()
+                                .py_4()
+                                .rounded_md()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .text_xs()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("Guarda la IP de un equipo (ej. \"Ordenador de mi hermana\") con su nombre e icono."),
+                        )
+                    })
+                    .when(!unsaved_peers.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .pt_4()
+                                .pb_1()
+                                .px_2()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("DETECTADOS EN LAN"),
+                        )
+                        .children(unsaved_peers.into_iter().map(|peer| {
+                            let peer_save = peer.clone();
+                            div()
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(div().text_sm().child(icon_glyph(&peer.icon)))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child(peer.device_name.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child(peer.ip.clone()),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "save-peer-{}",
+                                            peer.device_id
+                                        )))
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .bg(rgb(0x1f3d34))
+                                        .text_xs()
+                                        .text_color(rgb(ACCENT_EMERALD))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let _ = this
+                                                .core
+                                                .add_discovered_as_contact(&peer_save);
+                                            this.refresh(cx);
+                                        }))
+                                        .child("Guardar"),
+                                )
+                        }))
+                    }),
+            )
+    }
+
+    fn render_main(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let header_title = if let Some(id) = &self.selected_contact_id {
+            self.snapshot
+                .contacts
+                .iter()
+                .find(|c| &c.id == id)
+                .map(|c| match (c.ip.trim().is_empty(), c.normalized_tailscale_ip()) {
+                    (false, Some(ts)) => {
+                        format!("{} {} ({} · TS {})", icon_glyph(&c.icon), c.name, c.ip, ts)
+                    }
+                    (false, None) => format!("{} {} ({})", icon_glyph(&c.icon), c.name, c.ip),
+                    (true, Some(ts)) => format!("{} {} (TS {})", icon_glyph(&c.icon), c.name, ts),
+                    (true, None) => format!("{} {}", icon_glyph(&c.icon), c.name),
+                })
+                .unwrap_or_else(|| "Buzón general".to_string())
+        } else {
+            "Buzón general".to_string()
+        };
+
+        let items = self.filtered_items();
+        let pending_count = self
+            .snapshot
+            .items
+            .iter()
+            .filter(|i| i.status == ItemStatus::Pending)
+            .count();
+        let delivered_count = self
+            .snapshot
+            .items
+            .iter()
+            .filter(|i| i.status == ItemStatus::Delivered)
+            .count();
+        let received_count = self
+            .snapshot
+            .items
+            .iter()
+            .filter(|i| i.direction == ItemDirection::Incoming)
+            .count();
+
+        let search_focused = self.active_field == Some(ActiveField::Search);
+        let search_display = if self.search_query.is_empty() {
+            "Filtrar por nombre, mensaje, IP...".to_string()
+        } else {
+            self.search_query.clone()
+        };
+
+        let filters = [
+            StatusFilter::All,
+            StatusFilter::Pending,
+            StatusFilter::Delivered,
+            StatusFilter::Received,
+            StatusFilter::Outgoing,
+        ];
+
+        let mut item_cards = Vec::with_capacity(items.len());
+        for item in items {
+            item_cards.push(self.render_item_card(item, cx));
+        }
+        let has_items = !item_cards.is_empty();
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .bg(rgb(BG_MAIN))
+            // Top bar
+            .child(
+                div()
+                    .w_full()
+                    .px_5()
+                    .py_4()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.0))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(header_title),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .child("Los envíos se guardan en tu cola y se entregan al instante cuando el otro equipo se conecta."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("btn-send-file")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(ACCENT_BLUE))
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .whitespace_nowrap()
+                                    .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.pick_and_send_files(cx);
+                                    }))
+                                    .child("Archivo"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-send-folder")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .text_sm()
+                                    .text_color(rgb(ACCENT_AMBER))
+                                    .cursor_pointer()
+                                    .whitespace_nowrap()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.pick_and_send_folder(cx);
+                                    }))
+                                    .child("Carpeta"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-send-msg")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .text_sm()
+                                    .text_color(rgb(ACCENT_EMERALD))
+                                    .cursor_pointer()
+                                    .whitespace_nowrap()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_message_modal(window, cx);
+                                    }))
+                                    .child("Texto"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-paste")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .text_sm()
+                                    .text_color(rgb(0xa78bfa))
+                                    .cursor_pointer()
+                                    .whitespace_nowrap()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.paste_from_clipboard(cx);
+                                    }))
+                                    .child("Pegar"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-sync")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .text_sm()
+                                    .text_color(rgb(ACCENT_EMERALD))
+                                    .cursor_pointer()
+                                    .whitespace_nowrap()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.core.sync_now();
+                                        this.core.set_event("Buscando pendientes en la red...");
+                                        this.refresh(cx);
+                                    }))
+                                    .child("↻"),
+                            ),
+                    ),
+            )
+            // Stats + Filters + Search
+            .child(
+                div()
+                    .w_full()
+                    .px_5()
+                    .py_3()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(rgb(BORDER))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1p5()
+                            .children(filters.into_iter().map(|f| {
+                                let active = self.status_filter == f;
+                                div()
+                                    .id(SharedString::from(format!("filter-{}", f.label())))
+                                    .px_2p5()
+                                    .py_1()
+                                    .rounded_full()
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .font_weight(if active {
+                                        gpui::FontWeight::SEMIBOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
+                                    .cursor_pointer()
+                                    .bg(rgb(if active { 0x1e3a5f } else { BG_CARD }))
+                                    .border_1()
+                                    .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
+                                    .text_color(rgb(if active {
+                                        TEXT_PRIMARY
+                                    } else {
+                                        TEXT_SECONDARY
+                                    }))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.status_filter = f;
+                                        cx.notify();
+                                    }))
+                                    .child(f.label())
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_MUTED))
+                                    .whitespace_nowrap()
+                                    .child(format!(
+                                        "{pending_count} en cola · {delivered_count} entregados · {received_count} recibidos"
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("search-box")
+                                    .w(px(195.0))
+                                    .min_w(px(130.0))
+                                    .px_3()
+                                    .py_1p5()
+                                    .rounded_md()
+                                    .overflow_hidden()
+                                    .bg(rgb(BG_INPUT))
+                                    .border_1()
+                                    .border_color(rgb(if search_focused {
+                                        BORDER_FOCUS
+                                    } else {
+                                        BORDER
+                                    }))
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(if self.search_query.is_empty() {
+                                        TEXT_MUTED
+                                    } else {
+                                        TEXT_PRIMARY
+                                    }))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.active_field = Some(ActiveField::Search);
+                                        this.focus_handle.focus(window, cx);
+                                        cx.notify();
+                                    }))
+                                    .child(search_display),
+                            ),
+                    ),
+            )
+            // Item list
+            .child(
+                div()
+                    .id("items-scroll")
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .p_5()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .when(!has_items, |this| {
+                        this.child(
+                            div()
+                                .mt_12()
+                                .p_8()
+                                .rounded_xl()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_2()
+                                .child(div().text_2xl().child("📭"))
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child("No hay elementos para mostrar"),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child("Arrastra archivos o carpetas aquí, o usa Archivo / Carpeta / Texto / Pegar."),
+                                ),
+                        )
+                    })
+                    .children(item_cards),
+            )
+            // Status bar
+            .child(
+                div()
+                    .w_full()
+                    .px_5()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(BG_SIDEBAR))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .overflow_hidden()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(
+                                self.snapshot
+                                    .last_event
+                                    .clone()
+                                    .unwrap_or_else(|| "Listo".to_string()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(if self.core.pending_outgoing_count() == 0 {
+                                "Modo reposo ultraligero (0 pendientes)"
+                            } else {
+                                "Esperando conexión del destinatario..."
+                            }),
+                    ),
+            )
+    }
+
+    fn render_item_card(&self, item: QueueItem, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let is_out = item.direction == ItemDirection::Outgoing;
+        let kind_icon = match (item.direction, item.kind) {
+            (ItemDirection::Outgoing, ItemKind::File) => "📤",
+            (ItemDirection::Outgoing, ItemKind::Message) => "✉️",
+            (ItemDirection::Incoming, ItemKind::File) => "📥",
+            (ItemDirection::Incoming, ItemKind::Message) => "💬",
+        };
+        let (status_bg, status_fg) = match item.status {
+            ItemStatus::Pending => (0x3a2b12, ACCENT_AMBER),
+            ItemStatus::Transferring => (0x1e3a5f, ACCENT_BLUE),
+            ItemStatus::Delivered => (0x11362c, ACCENT_EMERALD),
+            ItemStatus::Received => (0x162f4f, 0x60a5fa),
+            ItemStatus::Failed => (0x451a25, ACCENT_ROSE),
+        };
+        let dir_label = if is_out { "Para" } else { "De" };
+        let peer_desc = if let Some(ip) = &item.peer_ip {
+            format!("{dir_label}: {} ({ip})", item.peer_name)
+        } else {
+            format!("{dir_label}: {}", item.peer_name)
+        };
+        let meta = match item.kind {
+            ItemKind::File => format!(
+                "{peer_desc}  ·  {}  ·  {}",
+                format_bytes(item.size_bytes),
+                format_relative_time(item.updated_at)
+            ),
+            ItemKind::Message => format!(
+                "{peer_desc}  ·  Mensaje  ·  {}",
+                format_relative_time(item.updated_at)
+            ),
+        };
+
+        let open_path = item
+            .file_path
+            .clone()
+            .unwrap_or_else(|| self.snapshot.config.download_dir.clone());
+        let id_retry = item.id.clone();
+        let id_del = item.id.clone();
+
+        div()
+            .p_4()
+            .rounded_lg()
+            .bg(rgb(BG_CARD))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .w(px(38.0))
+                            .h(px(38.0))
+                            .rounded_lg()
+                            .bg(rgb(0x232d3f))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_lg()
+                            .child(kind_icon),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(item.title.clone()),
+                            )
+                            .when_some(item.message_text.clone(), |this, text| {
+                                this.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child(text),
+                                )
+                            })
+                            .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(meta)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .px_2p5()
+                            .py_1()
+                            .rounded_full()
+                            .bg(rgb(status_bg))
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(status_fg))
+                            .child(item.status.label()),
+                    )
+                    .when(item.kind == ItemKind::File, |this| {
+                        let p = open_path.clone();
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("open-{}", item.id)))
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x253042))
+                                .text_xs()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(0x314059)))
+                                .on_click(move |_, _, _| {
+                                    open_in_file_manager(&p);
+                                })
+                                .child("Abrir"),
+                        )
+                    })
+                    .when(item.status == ItemStatus::Failed, |this| {
+                        let id = id_retry.clone();
+                        this.child(
+                            div()
+                                .id(SharedString::from(format!("retry-{}", item.id)))
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(rgb(0x1e3a5f))
+                                .text_xs()
+                                .text_color(rgb(ACCENT_BLUE))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let _ = this.core.retry_item(&id);
+                                    this.refresh(cx);
+                                }))
+                                .child("Reintentar"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("rm-{}", item.id)))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(0x451a25)).text_color(rgb(ACCENT_ROSE)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let _ = this.core.delete_item(&id_del);
+                                this.refresh(cx);
+                            }))
+                            .child("×"),
+                    ),
+            )
+    }
+
+    fn render_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        match &self.modal {
+            ModalKind::None => div().into_any_element(),
+            ModalKind::ContactForm { editing_id } => {
+                let title = if editing_id.is_some() {
+                    "Editar dispositivo"
+                } else {
+                    "Añadir dispositivo por IP"
+                };
+                self.modal_shell(
+                    title,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(self.form_input(
+                            "Nombre personalizado (ej. Ordenador de mi hermana)",
+                            &self.form_name,
+                            "Ordenador de mi hermana",
+                            ActiveField::ContactName,
+                            cx,
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(div().flex_1().child(self.form_input(
+                                    "IP Wi-Fi / LAN (opcional si usas Tailscale)",
+                                    &self.form_ip,
+                                    "192.168.1.42",
+                                    ActiveField::ContactIp,
+                                    cx,
+                                )))
+                                .child(div().w(px(110.0)).child(self.form_input(
+                                    "Puerto",
+                                    &self.form_port,
+                                    "42778",
+                                    ActiveField::ContactPort,
+                                    cx,
+                                ))),
+                        )
+                        .child(self.form_input(
+                            "IP Tailscale (opcional · para fuera de casa)",
+                            &self.form_tailscale_ip,
+                            "100.x.y.z",
+                            ActiveField::ContactTailscaleIp,
+                            cx,
+                        ))
+                        .child(self.icon_picker(&self.form_icon, false, cx))
+                        .child(self.form_input(
+                            "Notas (opcional)",
+                            &self.form_notes,
+                            "Habitación, portátil, etc.",
+                            ActiveField::ContactNotes,
+                            cx,
+                        ))
+                        .when_some(self.form_error.clone(), |this, err| {
+                            this.child(div().text_xs().text_color(rgb(ACCENT_ROSE)).child(err))
+                        })
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(self.btn_secondary("Cancelar", cx))
+                                .child(
+                                    div()
+                                        .id("btn-save-contact")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.submit_contact(cx);
+                                        }))
+                                        .child("Guardar"),
+                                ),
+                        ),
+                )
+                .into_any_element()
+            }
+            ModalKind::MessageForm => {
+                self.modal_shell(
+                    "Escribir texto o enlace",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child("Después elegirás a qué equipo enviárselo."),
+                        )
+                        .child(self.form_input(
+                            "Escribe tu mensaje o nota",
+                            &self.msg_text,
+                            "Pega un enlace, una nota o un recordatorio...",
+                            ActiveField::MessageText,
+                            cx,
+                        ))
+                        .when_some(self.form_error.clone(), |this, err| {
+                            this.child(div().text_xs().text_color(rgb(ACCENT_ROSE)).child(err))
+                        })
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(self.btn_secondary("Cancelar", cx))
+                                .child(
+                                    div()
+                                        .id("btn-submit-msg")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.submit_message(cx);
+                                        }))
+                                        .child("Siguiente"),
+                                ),
+                        ),
+                )
+                .into_any_element()
+            }
+            ModalKind::RecipientPicker => {
+                let summary = match &self.pending_payload {
+                    Some(PendingPayload::Files(paths)) => {
+                        if paths.len() == 1 {
+                            paths[0]
+                                .file_name()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("1 archivo")
+                                .to_string()
+                        } else {
+                            format!("{} archivos seleccionados", paths.len())
+                        }
+                    }
+                    Some(PendingPayload::Text(t)) => {
+                        let first = t.lines().next().unwrap_or(t).trim();
+                        let mut s: String = first.chars().take(52).collect();
+                        if first.chars().count() > 52 {
+                            s.push('…');
+                        }
+                        s
+                    }
+                    None => String::new(),
+                };
+
+                let contact_rows: Vec<_> = self
+                    .snapshot
+                    .contacts
+                    .iter()
+                    .map(|c| (c.clone(), self.is_contact_online(c)))
+                    .collect();
+
+                self.modal_shell(
+                    "¿A quién se lo envías?",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(ACCENT_BLUE))
+                                .child(summary),
+                        )
+                        .child(
+                            div()
+                                .id("pick-any")
+                                .px_3()
+                                .py_2p5()
+                                .rounded_md()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(BORDER))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)).border_color(rgb(ACCENT_BLUE)))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.confirm_pending_send(None, cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .child(div().text_base().child("🗂"))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .text_sm()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .child("Cualquier equipo"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child("El primero que se conecte lo recoge"),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(ACCENT_BLUE))
+                                        .child("Enviar →"),
+                                ),
+                        )
+                        .children(contact_rows.into_iter().map(|(c, online)| {
+                            let cid = c.id.clone();
+                            let addr = match (c.ip.trim().is_empty(), c.normalized_tailscale_ip()) {
+                                (false, Some(ts)) => format!("{} · TS {}", c.ip, ts),
+                                (false, None) => format!("{}:{}", c.ip, c.port),
+                                (true, Some(ts)) => format!("TS {ts}:{}", c.port),
+                                (true, None) => format!(":{}", c.port),
+                            };
+                            div()
+                                .id(SharedString::from(format!("pick-{}", c.id)))
+                                .px_3()
+                                .py_2p5()
+                                .rounded_md()
+                                .bg(rgb(BG_CARD))
+                                .border_1()
+                                .border_color(rgb(if online { ACCENT_EMERALD } else { BORDER }))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)).border_color(rgb(ACCENT_BLUE)))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.confirm_pending_send(Some(cid.clone()), cx);
+                                }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2p5()
+                                        .child(div().text_base().child(icon_glyph(&c.icon)))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_1p5()
+                                                        .child(
+                                                            div()
+                                                                .text_xs()
+                                                                .text_color(rgb(if online {
+                                                                    ACCENT_EMERALD
+                                                                } else {
+                                                                    TEXT_MUTED
+                                                                }))
+                                                                .child("●"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
+                                                                .font_weight(
+                                                                    gpui::FontWeight::SEMIBOLD,
+                                                                )
+                                                                .text_color(rgb(TEXT_PRIMARY))
+                                                                .child(c.name.clone()),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .child(addr),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(ACCENT_EMERALD))
+                                        .child("Enviar →"),
+                                )
+                        }))
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .justify_end()
+                                .child(self.btn_secondary("Cancelar", cx)),
+                        ),
+                )
+                .into_any_element()
+            }
+            ModalKind::SettingsForm => self
+                .modal_shell(
+                    "Ajustes de este equipo",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(self.form_input(
+                            "Nombre visible en la red",
+                            &self.cfg_name,
+                            "Mi PC",
+                            ActiveField::SettingsName,
+                            cx,
+                        ))
+                        .child(self.icon_picker(&self.cfg_icon, true, cx))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("Carpeta de descargas"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .px_3()
+                                                .py_2()
+                                                .rounded_md()
+                                                .bg(rgb(BG_INPUT))
+                                                .border_1()
+                                                .border_color(rgb(BORDER))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .child(
+                                                    self.cfg_download_dir
+                                                        .to_string_lossy()
+                                                        .to_string(),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("btn-pick-folder")
+                                                .px_3()
+                                                .py_2()
+                                                .rounded_md()
+                                                .bg(rgb(BG_CARD))
+                                                .border_1()
+                                                .border_color(rgb(BORDER))
+                                                .text_xs()
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.pick_download_folder(cx);
+                                                }))
+                                                .child("Elegir"),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("toggle-autosync")
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cfg_auto_sync = !this.cfg_auto_sync;
+                                    cx.notify();
+                                }))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(if self.cfg_auto_sync {
+                                            ACCENT_EMERALD
+                                        } else {
+                                            TEXT_MUTED
+                                        }))
+                                        .child(if self.cfg_auto_sync { "☑" } else { "☐" }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child("Descargar automáticamente pendientes al detectar equipos en red"),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .pt_2()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(self.btn_secondary("Cancelar", cx))
+                                .child(
+                                    div()
+                                        .id("btn-save-settings")
+                                        .px_4()
+                                        .py_2()
+                                        .rounded_md()
+                                        .bg(rgb(ACCENT_BLUE))
+                                        .text_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.submit_settings(cx);
+                                        }))
+                                        .child("Guardar"),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        }
+    }
+
+    fn modal_shell(&self, title: &str, content: impl IntoElement) -> impl IntoElement {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w_full()
+            .h_full()
+            .bg(gpui::rgba(0x000000a8))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .w(px(460.0))
+                    .p_5()
+                    .rounded_xl()
+                    .bg(rgb(BG_MODAL))
+                    .border_1()
+                    .border_color(rgb(BORDER))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_base()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(title.to_string()),
+                    )
+                    .child(content),
+            )
+    }
+
+    fn form_input(
+        &self,
+        label: &str,
+        value: &str,
+        placeholder: &str,
+        field: ActiveField,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let focused = self.active_field == Some(field);
+        let display = if value.is_empty() {
+            placeholder.to_string()
+        } else if focused {
+            format!("{value}|")
+        } else {
+            value.to_string()
+        };
+        let is_empty = value.is_empty();
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(label.to_string()),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("input-{label}")))
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(rgb(BG_INPUT))
+                    .border_1()
+                    .border_color(rgb(if focused { BORDER_FOCUS } else { BORDER }))
+                    .text_sm()
+                    .text_color(rgb(if is_empty { TEXT_MUTED } else { TEXT_PRIMARY }))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.active_field = Some(field);
+                        this.focus_handle.focus(window, cx);
+                        cx.notify();
+                    }))
+                    .child(display),
+            )
+    }
+
+    fn icon_picker(
+        &self,
+        selected: &str,
+        for_settings: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child("Icono"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .children(ICON_PRESETS.iter().map(|(key, label)| {
+                        let k = (*key).to_string();
+                        let active = selected == *key;
+                        div()
+                            .id(SharedString::from(format!("icon-{for_settings}-{key}")))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
+                            .border_1()
+                            .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if for_settings {
+                                    this.cfg_icon = k.clone();
+                                } else {
+                                    this.form_icon = k.clone();
+                                }
+                                cx.notify();
+                            }))
+                            .child(format!("{} {label}", icon_glyph(key)))
+                    })),
+            )
+    }
+
+    fn btn_secondary(&self, label: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id(SharedString::from(format!("btn-cancel-{label}")))
+            .px_4()
+            .py_2()
+            .rounded_md()
+            .bg(rgb(BG_CARD))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .text_sm()
+            .text_color(rgb(TEXT_SECONDARY))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.modal = ModalKind::None;
+                this.active_field = None;
+                cx.notify();
+            }))
+            .child(label.to_string())
+    }
+}
+
+impl Render for RocaBuzonApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::handle_key_down))
+            .on_drop(cx.listener(|this, external: &ExternalPaths, _, cx| {
+                let paths: Vec<PathBuf> = external.paths().to_vec();
+                this.handle_dropped_paths(paths, cx);
+            }))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .bg(rgb(BG_MAIN))
+            .text_color(rgb(TEXT_PRIMARY))
+            .child(self.render_sidebar(cx))
+            .child(self.render_main(cx))
+            .child(self.render_modal(cx))
+    }
+}
+
+fn open_in_file_manager(path: &PathBuf) {
+    #[cfg(target_os = "windows")]
+    {
+        if path.is_file() {
+            let _ = std::process::Command::new("explorer")
+                .arg(format!("/select,{}", path.display()))
+                .spawn();
+        } else {
+            let _ = std::process::Command::new("explorer").arg(path).spawn();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = path;
+    }
+}
