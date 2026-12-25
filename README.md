@@ -1,20 +1,67 @@
-# RocaBuzon
+<div align="center">
+  <img src="assets/rocabuzon_icon.png" alt="RocaBuzon Logo" width="128" />
+  <h1>RocaBuzon</h1>
+  <p><strong>Buzón P2P asíncrono de archivos, carpetas y mensajes en red local (Wi-Fi + VPN)</strong></p>
+  <p>
+    Envía archivos, carpetas o notas a otro dispositivo aunque en ese momento esté apagado o fuera de casa.<br />
+    Cuando el destinatario abra RocaBuzon, lo recibirá automáticamente con verificación SHA-256.
+  </p>
 
-Buzón asíncrono **P2P en red local** hecho en **Rust + GPUI**.
+  <p>
+    <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/rocabuzon.exe">
+      <img src="https://img.shields.io/badge/Descargar_Windows-.exe-3B82F6?style=for-the-badge&logo=windows&logoColor=white" alt="Descargar para Windows (.exe)" />
+    </a>
+    &nbsp;
+    <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/RocaBuzon.apk">
+      <img src="https://img.shields.io/badge/Descargar_Android-.apk-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Descargar para Android (.apk)" />
+    </a>
+  </p>
 
-Diseñado para consumir muy pocos recursos en segundo plano: cuando quieres enviar archivos o mensajes a otro equipo (por ejemplo, el ordenador de tu hermana), los dejas en **cola local** en tu propio PC. Cuando el destinatario abre RocaBuzon (o su equipo se detecta en la LAN), descarga automáticamente lo pendiente, verifica integridad con SHA-256 y envía confirmación de entrega (**ACK**).
+  <p>
+    <a href="https://github.com/RocamanMC/RocaBuzon/releases">Ver todas las releases</a>
+  </p>
+</div>
 
-## Características (v0.1)
+---
 
-- **P2P sin servidor central** en red local.
-- **Descubrimiento automático UDP** (`42777`) + **transferencia TCP** (`42778`) con streaming y verificación SHA-256.
-- **Contactos / IPs guardados**: asigna nombres personalizados (ej. *Ordenador de mi hermana*), iconos, puerto y notas.
-- **Filtros rápidos**: por dispositivo, estado (*Todos, En cola, Entregados, Recibidos, Enviados*) y búsqueda de texto.
-- **Ultra bajo consumo**: motor P2P sobre un único hilo ligero de Tokio (`current_thread`).
-- **Persistencia local** en `%APPDATA%\RocaBuzon` (`config.json`, `contacts.json`, `queue.json`) y descargas en `Descargas\RocaBuzon`.
+## Vista previa
 
-## Compilar y ejecutar
+<div align="center">
+  <img src="assets/screenshot_android.png" alt="Captura de RocaBuzon en Android" width="280" />
+</div>
 
+---
+
+## Características
+
+- **P2P sin servidor central:** cada equipo guarda su propia cola de salida y entrega al instante cuando el destinatario se conecta.
+- **Wi-Fi (LAN) + VPN:** funciona tanto en la misma red local (descubrimiento automático por UDP `42777`) como a través de VPN (`Tailscale`, `ZeroTier`, `WireGuard`, etc.) guardando ambas IPs por dispositivo sin sobrescribirse.
+- **Flujo estilo LocalSend:** primero eliges **Archivo**, **Carpeta** (se comprime automáticamente a `.zip`), **Texto** o **Pegar**, y luego eliges a qué equipo enviárselo.
+- **Drag & Drop en Windows:** arrastra archivos o carpetas directamente sobre la ventana de RocaBuzon.
+- **Compartir desde Android:** usa **Compartir → RocaBuzon** desde Galería, Chrome, WhatsApp o cualquier app.
+- **Personalización:** 24 iconos diferentes, nombres personalizados y filtros por dispositivo y estado.
+- **Integridad y bajo consumo:** streaming TCP (`42778`) con verificación **SHA-256** y confirmación **ACK**.
+
+## Puertos usados
+
+| Protocolo | Puerto | Uso |
+| :--- | :---: | :--- |
+| UDP | `42777` | Descubrimiento automático en LAN |
+| TCP | `42778` | Transferencia de archivos/mensajes y ACK |
+
+> En Windows, la primera vez que lo abras pulsa **Permitir acceso** en **Red privada** en el Firewall de Windows.
+
+## Compilar desde código fuente
+
+### Windows (Rust + GPUI)
 ```powershell
-cargo run --release
+cargo build --release
 ```
+El ejecutable portable se genera en `target\release\rocabuzon.exe`.
+
+### Android (Kotlin + Jetpack Compose)
+```powershell
+cd android
+.\gradlew.bat assembleDebug
+```
+La APK se genera en `android\app\build\outputs\apk\debug\app-debug.apk`.
