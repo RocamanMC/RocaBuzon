@@ -33,8 +33,8 @@
       <td align="center"><strong>Android (Kotlin + Compose)</strong></td>
     </tr>
     <tr>
-      <td align="center"><img src="assets/screenshot_pc.png" alt="RocaBuzon en Windows" width="560" /></td>
-      <td align="center"><img src="assets/screenshot_android.png" alt="RocaBuzon en Android" width="185" /></td>
+      <td align="center"><img src="assets/screenshot_pc.png?v=2" alt="RocaBuzon en Windows" width="560" /></td>
+      <td align="center"><img src="assets/screenshot_android.png?v=2" alt="RocaBuzon en Android" width="185" /></td>
     </tr>
   </table>
 </div>
