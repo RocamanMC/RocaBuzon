@@ -27,7 +27,16 @@
 ## Vista previa
 
 <div align="center">
-  <img src="assets/screenshot_android.png" alt="Captura de RocaBuzon en Android" width="280" />
+  <table>
+    <tr>
+      <td align="center"><strong>Windows (Rust + GPUI)</strong></td>
+      <td align="center"><strong>Android (Kotlin + Compose)</strong></td>
+    </tr>
+    <tr>
+      <td align="center"><img src="assets/screenshot_pc.png" alt="RocaBuzon en Windows" width="560" /></td>
+      <td align="center"><img src="assets/screenshot_android.png" alt="RocaBuzon en Android" width="185" /></td>
+    </tr>
+  </table>
 </div>
 
 ---
