@@ -114,6 +114,7 @@ pub struct RocaBuzonApp {
 
     // In-app photo viewer cache
     preview_image: Option<Arc<Image>>,
+    staged_thumb_cache: Option<(PathBuf, Arc<Image>)>,
 }
 
 impl Focusable for RocaBuzonApp {
@@ -191,6 +192,7 @@ impl RocaBuzonApp {
             grp_member_ids: Vec::new(),
             force_close: false,
             preview_image: None,
+            staged_thumb_cache: None,
         }
     }
 
@@ -2085,7 +2087,7 @@ impl RocaBuzonApp {
             )
     }
 
-    fn render_modal(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_modal(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         match &self.modal {
             ModalKind::None => div().into_any_element(),
             ModalKind::ContactForm { editing_id } => {
@@ -2222,27 +2224,232 @@ impl RocaBuzonApp {
                 .into_any_element()
             }
             ModalKind::RecipientPicker => {
-                let summary = match &self.pending_payload {
-                    Some(PendingPayload::Files(paths)) => {
-                        if paths.len() == 1 {
-                            paths[0]
-                                .file_name()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("1 archivo")
-                                .to_string()
+                let preview_card = match &self.pending_payload {
+                    Some(PendingPayload::Files(paths)) if paths.len() == 1 => {
+                        let p = &paths[0];
+                        let name = p
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("archivo")
+                            .to_string();
+                        let size_str = std::fs::metadata(p)
+                            .map(|m| format_bytes(m.len()))
+                            .unwrap_or_else(|_| "archivo".to_string());
+                        let is_img = p.is_file() && is_image_path(p);
+                        let thumb_opt = if is_img {
+                            let cached_ok = self
+                                .staged_thumb_cache
+                                .as_ref()
+                                .is_some_and(|(cp, _)| cp == p);
+                            if !cached_ok {
+                                if let (Some(fmt), Ok(bytes)) =
+                                    (image_format_for_path(p), std::fs::read(p))
+                                {
+                                    self.staged_thumb_cache =
+                                        Some((p.clone(), Arc::new(Image::from_bytes(fmt, bytes))));
+                                } else {
+                                    self.staged_thumb_cache = None;
+                                }
+                            }
+                            self.staged_thumb_cache.as_ref().map(|(_, i)| Arc::clone(i))
                         } else {
-                            format!("{} archivos seleccionados", paths.len())
+                            None
+                        };
+                        let ext_badge = if is_img {
+                            "Imagen"
+                        } else if p
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+                        {
+                            "ZIP"
+                        } else {
+                            "Archivo"
+                        };
+
+                        div()
+                            .w_full()
+                            .p_2p5()
+                            .rounded_lg()
+                            .bg(rgb(BG_INPUT))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(if let Some(thumb) = thumb_opt {
+                                div()
+                                    .w(px(56.0))
+                                    .h(px(56.0))
+                                    .rounded_md()
+                                    .overflow_hidden()
+                                    .flex_shrink_0()
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .child(
+                                        img(thumb)
+                                            .w_full()
+                                            .h_full()
+                                            .object_fit(ObjectFit::Cover),
+                                    )
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .w(px(46.0))
+                                    .h(px(46.0))
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xl()
+                                    .child(if is_img { "🖼️" } else { "📄" })
+                                    .into_any_element()
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(name),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(format!("{ext_badge} · {size_str}")),
+                                    ),
+                            )
+                            .into_any_element()
+                    }
+                    Some(PendingPayload::Files(paths)) => {
+                        let total_bytes: u64 = paths
+                            .iter()
+                            .filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len()))
+                            .sum();
+                        let names: Vec<String> = paths
+                            .iter()
+                            .take(3)
+                            .filter_map(|p| p.file_name().and_then(|s| s.to_str()).map(str::to_string))
+                            .collect();
+                        let mut preview_names = names.join(", ");
+                        if paths.len() > 3 {
+                            preview_names.push_str(&format!(" +{} más", paths.len() - 3));
                         }
+                        div()
+                            .w_full()
+                            .p_2p5()
+                            .rounded_lg()
+                            .bg(rgb(BG_INPUT))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .w(px(46.0))
+                                    .h(px(46.0))
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_xl()
+                                    .child("📦"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(format!(
+                                                "{} archivos · {}",
+                                                paths.len(),
+                                                format_bytes(total_bytes)
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(preview_names),
+                                    ),
+                            )
+                            .into_any_element()
                     }
                     Some(PendingPayload::Text(t)) => {
-                        let first = t.lines().next().unwrap_or(t).trim();
-                        let mut s: String = first.chars().take(52).collect();
-                        if first.chars().count() > 52 {
-                            s.push('…');
+                        let has_url = extract_first_url(t).is_some();
+                        let mut snippet: String = t.chars().take(160).collect();
+                        if t.chars().count() > 160 {
+                            snippet.push('…');
                         }
-                        s
+                        let meta = if has_url {
+                            format!("Enlace detectado · {} caract.", t.chars().count())
+                        } else {
+                            format!("Texto · {} caract.", t.chars().count())
+                        };
+                        div()
+                            .w_full()
+                            .p_2p5()
+                            .rounded_lg()
+                            .bg(rgb(BG_INPUT))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .flex()
+                            .items_start()
+                            .gap_2p5()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .flex_shrink_0()
+                                    .child(if has_url { "🔗" } else { "💬" }),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(snippet),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(if has_url {
+                                                ACCENT_BLUE
+                                            } else {
+                                                TEXT_MUTED
+                                            }))
+                                            .child(meta),
+                                    ),
+                            )
+                            .into_any_element()
                     }
-                    None => String::new(),
+                    None => div().into_any_element(),
                 };
 
                 let group_rows: Vec<_> = self.snapshot.groups.clone();
@@ -2259,12 +2466,7 @@ impl RocaBuzonApp {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(ACCENT_BLUE))
-                                .child(summary),
-                        )
+                        .child(preview_card)
                         .child(
                             div()
                                 .id("pick-any")

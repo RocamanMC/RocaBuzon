@@ -2,6 +2,7 @@ package com.rocaman.rocabuzon.ui
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1089,6 +1091,91 @@ private fun decodeSampledBitmap(path: String, maxDim: Int): android.graphics.Bit
     return runCatching { BitmapFactory.decodeFile(path, opts) }.getOrNull()
 }
 
+private data class PendingPreviewData(
+    val emoji: String,
+    val title: String,
+    val subtitle: String,
+    val highlightSubtitle: Boolean = false
+)
+
+private fun buildPendingPreview(context: android.content.Context, payload: PendingPayload): PendingPreviewData {
+    return when (payload) {
+        is PendingPayload.Files -> {
+            if (payload.uris.size == 1) {
+                val uri = payload.uris[0]
+                val (name, size) = queryUriMeta(context, uri)
+                val mime = context.contentResolver.getType(uri).orEmpty()
+                val isImg = mime.startsWith("image/") || isImagePath(name)
+                PendingPreviewData(
+                    emoji = if (isImg) "🖼️" else "📄",
+                    title = name,
+                    subtitle = "${if (isImg) "Imagen" else "Archivo"} · ${if (size > 0L) formatBytes(size) else "Listo para enviar"}"
+                )
+            } else {
+                var total = 0L
+                val names = mutableListOf<String>()
+                payload.uris.forEachIndexed { idx, uri ->
+                    val (n, s) = queryUriMeta(context, uri)
+                    total += s
+                    if (idx < 2) names.add(n)
+                }
+                val more = if (payload.uris.size > 2) " +${payload.uris.size - 2} más" else ""
+                PendingPreviewData(
+                    emoji = "📦",
+                    title = "${payload.uris.size} archivos · ${if (total > 0L) formatBytes(total) else "Listos"}",
+                    subtitle = names.joinToString(", ") + more
+                )
+            }
+        }
+        is PendingPayload.Folder -> {
+            val (name, _) = queryUriMeta(context, payload.treeUri)
+            PendingPreviewData(
+                emoji = "📁",
+                title = name.ifBlank { "Carpeta seleccionada" },
+                subtitle = "Se comprimirá automáticamente en .zip"
+            )
+        }
+        is PendingPayload.Text -> {
+            val hasUrl = extractFirstUrl(payload.text) != null
+            PendingPreviewData(
+                emoji = if (hasUrl) "🔗" else "💬",
+                title = payload.text.trim().take(120),
+                subtitle = if (hasUrl) "Enlace detectado · ${payload.text.length} caract." else "Texto · ${payload.text.length} caract.",
+                highlightSubtitle = hasUrl
+            )
+        }
+    }
+}
+
+private fun queryUriMeta(context: android.content.Context, uri: Uri): Pair<String, Long> {
+    var name = uri.lastPathSegment?.substringAfterLast('/') ?: "archivo"
+    var size = 0L
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val nameIdx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = c.getColumnIndex(OpenableColumns.SIZE)
+                if (nameIdx >= 0 && !c.isNull(nameIdx)) name = c.getString(nameIdx)
+                if (sizeIdx >= 0 && !c.isNull(sizeIdx)) size = c.getLong(sizeIdx)
+            }
+        }
+    }
+    return name to size
+}
+
+private fun decodeSampledUriBitmap(context: android.content.Context, uri: Uri, maxDim: Int): android.graphics.Bitmap? {
+    return runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    }.getOrNull()
+}
+
 @Composable
 private fun ContactCard(
     contact: Contact,
@@ -1285,10 +1372,22 @@ private fun RecipientPickerDialog(
     onPickContact: (String?) -> Unit,
     onPickGroup: (String) -> Unit
 ) {
-    val summary = when (payload) {
-        is PendingPayload.Files -> if (payload.uris.size == 1) "1 archivo seleccionado" else "${payload.uris.size} archivos seleccionados"
-        is PendingPayload.Folder -> "Carpeta comprimida (.zip)"
-        is PendingPayload.Text -> payload.text.lineSequence().firstOrNull()?.take(48).orEmpty()
+    val context = LocalContext.current
+    val previewCardData = remember(payload) {
+        buildPendingPreview(context, payload)
+    }
+    val thumbBitmap = remember(payload) {
+        if (payload is PendingPayload.Files && payload.uris.size == 1) {
+            val uri = payload.uris[0]
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            if (mime.startsWith("image/") || isImagePath(previewCardData.title)) {
+                decodeSampledUriBitmap(context, uri, 220)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1296,13 +1395,58 @@ private fun RecipientPickerDialog(
         title = { Text("¿A quién se lo envías?", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    summary,
-                    color = AccentBlue,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                // Vista previa de lo que se va a enviar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(BgInput)
+                        .border(1.dp, BorderCol, RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (thumbBitmap != null) {
+                        Image(
+                            bitmap = thumbBitmap.asImageBitmap(),
+                            contentDescription = previewCardData.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, BorderCol, RoundedCornerShape(8.dp))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(BgCard)
+                                .border(1.dp, BorderCol, RoundedCornerShape(8.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(previewCardData.emoji, fontSize = 20.sp)
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            previewCardData.title,
+                            color = TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            previewCardData.subtitle,
+                            color = if (previewCardData.highlightSubtitle) AccentBlue else TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 // Cualquier equipo (broadcast)
                 Row(
