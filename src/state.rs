@@ -39,7 +39,7 @@ impl SharedCore {
         let local_ip = detect_local_ip();
         let tailscale_ip = detect_tailscale_ip();
         let ready_msg = match &tailscale_ip {
-            Some(ts) => format!("Buzón P2P listo (Wi-Fi + Tailscale {ts})"),
+            Some(ts) => format!("Buzón P2P listo (Wi-Fi + VPN {ts})"),
             None => "Buzón P2P listo en red local".to_string(),
         };
         let snapshot = AppSnapshot {
@@ -172,7 +172,7 @@ impl SharedCore {
         }
 
         if contact.name.is_empty() || (contact.ip.is_empty() && contact.tailscale_ip.is_none()) {
-            anyhow::bail!("El nombre y al menos una IP (Wi-Fi o Tailscale) son obligatorios");
+            anyhow::bail!("El nombre y al menos una IP (Wi-Fi o VPN) son obligatorios");
         }
         // Attach discovered device_id / tailscale_ip if already seen.
         let matching_peer = g.snapshot.discovered.values().find(|p| {
@@ -201,9 +201,9 @@ impl SharedCore {
             g.snapshot.contacts.push(contact.clone());
         }
         let summary = match (contact.ip.is_empty(), &contact.tailscale_ip) {
-            (false, Some(ts)) => format!("{} ({} / TS {})", contact.name, contact.ip, ts),
+            (false, Some(ts)) => format!("{} ({} / VPN {})", contact.name, contact.ip, ts),
             (false, None) => format!("{} ({})", contact.name, contact.ip),
-            (true, Some(ts)) => format!("{} (TS {})", contact.name, ts),
+            (true, Some(ts)) => format!("{} (VPN {})", contact.name, ts),
             (true, None) => contact.name.clone(),
         };
         g.snapshot.last_event = Some(format!("Contacto guardado: {summary}"));

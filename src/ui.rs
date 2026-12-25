@@ -795,7 +795,7 @@ impl RocaBuzonApp {
                                             .text_xs()
                                             .text_color(rgb(ACCENT_EMERALD))
                                             .child(if self.snapshot.tailscale_ip.is_some() {
-                                                "● P2P Wi-Fi + Tailscale"
+                                                "● P2P Wi-Fi + VPN"
                                             } else {
                                                 "● P2P red local"
                                             }),
@@ -874,7 +874,7 @@ impl RocaBuzonApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(ACCENT_BLUE))
-                                            .child(format!("TS: {ts_ip}:{}", cfg.tcp_port)),
+                                            .child(format!("VPN: {ts_ip}:{}", cfg.tcp_port)),
                                     )
                                 }),
                         ),
@@ -1039,13 +1039,13 @@ impl RocaBuzonApp {
                                                         c.normalized_tailscale_ip(),
                                                     ) {
                                                         (false, Some(ts)) => {
-                                                            format!("{} · TS {}", c.ip, ts)
+                                                            format!("{} · VPN {}", c.ip, ts)
                                                         }
                                                         (false, None) => {
                                                             format!("{}:{}", c.ip, c.port)
                                                         }
                                                         (true, Some(ts)) => {
-                                                            format!("TS {ts}:{}", c.port)
+                                                            format!("VPN {ts}:{}", c.port)
                                                         }
                                                         (true, None) => format!(":{}", c.port),
                                                     }),
@@ -1193,10 +1193,10 @@ impl RocaBuzonApp {
                 .find(|c| &c.id == id)
                 .map(|c| match (c.ip.trim().is_empty(), c.normalized_tailscale_ip()) {
                     (false, Some(ts)) => {
-                        format!("{} {} ({} · TS {})", icon_glyph(&c.icon), c.name, c.ip, ts)
+                        format!("{} {} ({} · VPN {})", icon_glyph(&c.icon), c.name, c.ip, ts)
                     }
                     (false, None) => format!("{} {} ({})", icon_glyph(&c.icon), c.name, c.ip),
-                    (true, Some(ts)) => format!("{} {} (TS {})", icon_glyph(&c.icon), c.name, ts),
+                    (true, Some(ts)) => format!("{} {} (VPN {})", icon_glyph(&c.icon), c.name, ts),
                     (true, None) => format!("{} {}", icon_glyph(&c.icon), c.name),
                 })
                 .unwrap_or_else(|| "Buzón general".to_string())
@@ -1766,7 +1766,7 @@ impl RocaBuzonApp {
                                 .flex()
                                 .gap_2()
                                 .child(div().flex_1().child(self.form_input(
-                                    "IP Wi-Fi / LAN (opcional si usas Tailscale)",
+                                    "IP Wi-Fi / LAN (opcional si usas VPN)",
                                     &self.form_ip,
                                     "192.168.1.42",
                                     ActiveField::ContactIp,
@@ -1781,7 +1781,7 @@ impl RocaBuzonApp {
                                 ))),
                         )
                         .child(self.form_input(
-                            "IP Tailscale (opcional · para fuera de casa)",
+                            "IP VPN (Tailscale, ZeroTier, WireGuard...)",
                             &self.form_tailscale_ip,
                             "100.x.y.z",
                             ActiveField::ContactTailscaleIp,
@@ -1971,9 +1971,9 @@ impl RocaBuzonApp {
                         .children(contact_rows.into_iter().map(|(c, online)| {
                             let cid = c.id.clone();
                             let addr = match (c.ip.trim().is_empty(), c.normalized_tailscale_ip()) {
-                                (false, Some(ts)) => format!("{} · TS {}", c.ip, ts),
+                                (false, Some(ts)) => format!("{} · VPN {}", c.ip, ts),
                                 (false, None) => format!("{}:{}", c.ip, c.port),
-                                (true, Some(ts)) => format!("TS {ts}:{}", c.port),
+                                (true, Some(ts)) => format!("VPN {ts}:{}", c.port),
                                 (true, None) => format!(":{}", c.port),
                             };
                             div()

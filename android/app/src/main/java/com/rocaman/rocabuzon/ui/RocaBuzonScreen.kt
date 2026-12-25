@@ -118,7 +118,7 @@ fun RocaBuzonScreen(
                                 )
                                 Spacer(Modifier.width(5.dp))
                                 Text(
-                                    if (snapshot.tailscaleIp != null) "P2P Wi-Fi + Tailscale" else "P2P red local",
+                                    if (snapshot.tailscaleIp != null) "P2P Wi-Fi + VPN" else "P2P red local",
                                     color = AccentEmerald,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
@@ -178,7 +178,7 @@ fun RocaBuzonScreen(
                     )
                     if (snapshot.tailscaleIp != null) {
                         IpChip(
-                            label = "TS",
+                            label = "VPN",
                             value = "${snapshot.tailscaleIp}:${snapshot.config.tcpPort}",
                             accent = AccentBlue
                         )
@@ -512,7 +512,7 @@ fun RocaBuzonScreen(
                                     .padding(20.dp)
                             ) {
                                 Text(
-                                    "Añade la IP Wi-Fi o Tailscale (100.x.y.z) de tu PC para enviar y recibir archivos.",
+                                    "Añade la IP Wi-Fi o VPN (Tailscale, ZeroTier, WireGuard...) de tu PC para enviar y recibir archivos.",
                                     color = TextMuted,
                                     fontSize = 13.sp
                                 )
@@ -545,7 +545,7 @@ fun RocaBuzonScreen(
                                             buildString {
                                                 append(peer.ip)
                                                 if (!peer.tailscaleIp.isNullOrBlank() && peer.tailscaleIp != peer.ip) {
-                                                    append(" · TS ${peer.tailscaleIp}")
+                                                    append(" · VPN ${peer.tailscaleIp}")
                                                 }
                                             },
                                             color = TextMuted,
@@ -846,7 +846,7 @@ private fun ContactCard(
                 val ts = contact.normalizedTailscaleIp()
                 if (ts != null) {
                     if (isNotEmpty()) append(" · ")
-                    append("TS $ts")
+                    append("VPN $ts")
                 }
                 append(":${contact.port}")
             }
@@ -901,7 +901,7 @@ private fun ContactDialog(
                 OutlinedTextField(
                     value = tsIp,
                     onValueChange = { tsIp = it },
-                    label = { Text("IP Tailscale (opcional)") },
+                    label = { Text("IP VPN (opcional · Tailscale, ZeroTier...)") },
                     placeholder = { Text("100.x.y.z", color = TextMuted) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -1069,7 +1069,7 @@ private fun RecipientPickerDialog(
                                 val ts = contact.normalizedTailscaleIp()
                                 if (ts != null) {
                                     if (isNotEmpty()) append(" · ")
-                                    append("TS $ts")
+                                    append("VPN $ts")
                                 }
                             }
                             Text(addr, color = TextMuted, fontSize = 11.sp)

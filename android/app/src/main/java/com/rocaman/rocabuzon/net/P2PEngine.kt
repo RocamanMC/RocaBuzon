@@ -43,7 +43,7 @@ class P2PEngine(context: Context) {
         if (started) return
         started = true
         refreshAddresses()
-        lastEvent = tailscaleIp?.let { "Buzón P2P listo (Wi-Fi + Tailscale $it)" }
+        lastEvent = tailscaleIp?.let { "Buzón P2P listo (Wi-Fi + VPN $it)" }
             ?: "Buzón P2P listo en red local"
         emit()
 
@@ -202,7 +202,7 @@ class P2PEngine(context: Context) {
         }
         val cleanName = contact.name.trim()
         if (cleanName.isEmpty() || (cleanIp.isEmpty() && cleanTs == null)) {
-            return "El nombre y al menos una IP (Wi-Fi o Tailscale) son obligatorios"
+            return "El nombre y al menos una IP (Wi-Fi o VPN) son obligatorios"
         }
 
         val updated = contact.copy(name = cleanName, ip = cleanIp, tailscaleIp = cleanTs)
