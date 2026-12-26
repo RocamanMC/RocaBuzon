@@ -36,6 +36,8 @@ class P2PEngine(context: Context) {
     private val _state = MutableStateFlow(buildSnapshot())
     val state: StateFlow<AppSnapshot> = _state.asStateFlow()
 
+    var onItemReceivedListener: ((QueueItem) -> Unit)? = null
+
     private var started = false
     private var serverSocket: ServerSocket? = null
     private var udpSocket: DatagramSocket? = null
@@ -43,6 +45,7 @@ class P2PEngine(context: Context) {
     fun start() {
         if (started) return
         started = true
+        pruneExpiredHistory()
         refreshAddresses()
         lastEvent = tailscaleIp?.let { "Buzón P2P listo (Wi-Fi + VPN $it)" }
             ?: "Buzón P2P listo en red local"
@@ -717,17 +720,33 @@ class P2PEngine(context: Context) {
     private suspend fun runPeriodicSync() {
         var tickCount = 0
         // First immediate sync right after startup so pending items arrive without waiting
-        delay(800L)
+        delay(500L)
         if (started && synchronized(lock) { config.autoSync }) {
             syncAllPeers()
         }
         while (started) {
-            delay(4_000L)
+            delay(2_000L)
             tickCount++
-            if (tickCount % 10 == 0) refreshAddresses()
+            if (tickCount % 30 == 0) refreshAddresses()
+            if (tickCount % 300 == 0) pruneExpiredHistory()
             val auto = synchronized(lock) { config.autoSync }
             if (auto) syncAllPeers()
         }
+    }
+
+    private fun pruneExpiredHistory() {
+        val now = nowUnix()
+        val removed = synchronized(lock) {
+            val before = items.size
+            items.removeAll {
+                (it.status == ItemStatus.Delivered || it.status == ItemStatus.Received) &&
+                    (now - it.updatedAt) >= 86_400L
+            }
+            val diff = before - items.size
+            if (diff > 0) store.saveQueue(items)
+            diff
+        }
+        if (removed > 0) emit()
     }
 
     private suspend fun syncAllPeers() {
@@ -875,34 +894,34 @@ class P2PEngine(context: Context) {
                     savedPath = store.saveReceivedToDownloads(tmp, fileName ?: title).absolutePath
                 }
 
-                synchronized(lock) {
+                val receivedItem = synchronized(lock) {
                     val friendly = contacts.firstOrNull {
                         it.deviceId == senderId || it.matchesIp(ip)
                     }?.name ?: senderName
-                    items.add(
-                        0,
-                        QueueItem(
-                            id = offerId,
-                            direction = ItemDirection.Incoming,
-                            kind = kind,
-                            title = title,
-                            messageText = messageText,
-                            filePath = savedPath,
-                            fileName = fileName,
-                            sizeBytes = sizeBytes,
-                            sha256 = expectedSha,
-                            peerId = senderId,
-                            peerName = friendly,
-                            peerIp = ip,
-                            status = ItemStatus.Received,
-                            createdAt = createdAt,
-                            updatedAt = nowUnix()
-                        )
+                    val entry = QueueItem(
+                        id = offerId,
+                        direction = ItemDirection.Incoming,
+                        kind = kind,
+                        title = title,
+                        messageText = messageText,
+                        filePath = savedPath,
+                        fileName = fileName,
+                        sizeBytes = sizeBytes,
+                        sha256 = expectedSha,
+                        peerId = senderId,
+                        peerName = friendly,
+                        peerIp = ip,
+                        status = ItemStatus.Received,
+                        createdAt = createdAt,
+                        updatedAt = nowUnix()
                     )
+                    items.add(0, entry)
                     store.saveQueue(items)
                     lastEvent = "Recibido de $friendly: $title"
+                    entry
                 }
                 emit()
+                onItemReceivedListener?.invoke(receivedItem)
 
                 // 4. ACK
                 sendAck(out, input, offerId, cfg)

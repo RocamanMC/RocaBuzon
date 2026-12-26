@@ -51,10 +51,10 @@ pub fn spawn_p2p_engine(
                     }
                 });
 
-                // Sincronización periódica con IPs guardadas (Wi-Fi + Tailscale) y peers descubiertos
+                // Sincronización periódica rápida (2 s) con IPs guardadas (Wi-Fi + VPN) y peers descubiertos
                 let mut last_sync_by_addr: HashMap<String, u64> = HashMap::new();
                 let mut last_ip_refresh: u64 = now_unix();
-                let mut tick = tokio::time::interval(Duration::from_secs(5));
+                let mut tick = tokio::time::interval(Duration::from_secs(2));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
                 loop {
@@ -203,6 +203,7 @@ async fn handle_client(
                     continue;
                 }
                 send_json(&mut write_half, &WireResponse::NotifyOk).await?;
+                let _ = event_tx.send(NetEvent::SnapshotUpdated(String::new()));
                 let inner_c = Arc::clone(&inner);
                 let tx_c = event_tx.clone();
                 let pull_ip = remote_ip.clone();
@@ -577,7 +578,7 @@ async fn sync_all_peers(
         let key = format!("{ip}:{port}");
         if !force {
             if let Some(&last) = last_sync_by_addr.get(&key) {
-                if now.saturating_sub(last) < 4 {
+                if now.saturating_sub(last) < 1 {
                     continue;
                 }
             }

@@ -115,6 +115,7 @@ pub struct RocaBuzonApp {
     // In-app photo viewer cache
     preview_image: Option<Arc<Image>>,
     staged_thumb_cache: Option<(PathBuf, Arc<Image>)>,
+    card_thumbs: std::collections::HashMap<PathBuf, Arc<Image>>,
 }
 
 impl Focusable for RocaBuzonApp {
@@ -193,6 +194,7 @@ impl RocaBuzonApp {
             force_close: false,
             preview_image: None,
             staged_thumb_cache: None,
+            card_thumbs: std::collections::HashMap::new(),
         }
     }
 
@@ -1464,7 +1466,7 @@ impl RocaBuzonApp {
             )
     }
 
-    fn render_main(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_main(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let header_title = if let Some(id) = &self.selected_contact_id {
             self.snapshot
                 .contacts
@@ -1520,6 +1522,17 @@ impl RocaBuzonApp {
 
         let mut item_cards = Vec::with_capacity(items.len());
         for item in items {
+            if item.kind == ItemKind::File {
+                if let Some(p) = &item.file_path {
+                    if p.is_file() && is_image_path(p) && !self.card_thumbs.contains_key(p) {
+                        if let (Some(fmt), Ok(bytes)) = (image_format_for_path(p), std::fs::read(p))
+                        {
+                            self.card_thumbs
+                                .insert(p.clone(), Arc::new(Image::from_bytes(fmt, bytes)));
+                        }
+                    }
+                }
+            }
             item_cards.push(self.render_item_card(item, cx));
         }
         let has_items = !item_cards.is_empty();
@@ -1925,16 +1938,25 @@ impl RocaBuzonApp {
             .unwrap_or_else(|| self.snapshot.config.download_dir.clone());
         let is_image_file = item.kind == ItemKind::File
             && item.file_path.as_ref().is_some_and(|p| p.is_file() && is_image_path(p));
+        let inline_thumb = if is_image_file {
+            item.file_path
+                .as_ref()
+                .and_then(|p| self.card_thumbs.get(p).cloned())
+        } else {
+            None
+        };
         let msg_text_for_copy = item.message_text.clone();
         let msg_url = msg_text_for_copy.as_deref().and_then(extract_first_url);
         let photo_title = item.title.clone();
+        let photo_title_thumb = item.title.clone();
         let photo_path = open_path.clone();
+        let photo_path_thumb = open_path.clone();
         let photo_size = item.size_bytes;
         let id_retry = item.id.clone();
         let id_del = item.id.clone();
 
         div()
-            .p_4()
+            .p_3p5()
             .rounded_lg()
             .bg(rgb(BG_CARD))
             .border_1()
@@ -1950,7 +1972,28 @@ impl RocaBuzonApp {
                     .items_center()
                     .gap_3()
                     .overflow_hidden()
-                    .child(
+                    .child(if let Some(thumb) = inline_thumb {
+                        div()
+                            .id(SharedString::from(format!("thumb-{}", item.id)))
+                            .w(px(54.0))
+                            .h(px(54.0))
+                            .rounded_md()
+                            .overflow_hidden()
+                            .flex_shrink_0()
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_photo_viewer(
+                                    photo_title_thumb.clone(),
+                                    photo_path_thumb.clone(),
+                                    photo_size,
+                                    cx,
+                                );
+                            }))
+                            .child(img(thumb).w_full().h_full().object_fit(ObjectFit::Cover))
+                            .into_any_element()
+                    } else {
                         div()
                             .w(px(38.0))
                             .h(px(38.0))
@@ -1965,8 +2008,9 @@ impl RocaBuzonApp {
                             .text_xs()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(badge_fg))
-                            .child(badge_txt),
-                    )
+                            .child(badge_txt)
+                            .into_any_element()
+                    })
                     .child(
                         div()
                             .flex()

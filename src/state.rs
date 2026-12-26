@@ -25,13 +25,25 @@ impl SharedCore {
         let contacts = store.load_contacts()?;
         let groups = store.load_groups().unwrap_or_default();
         let mut items = store.load_queue()?;
-        // Reset any interrupted transfers back to Pending on startup.
+        // Reset any interrupted transfers back to Pending and auto-prune completed items older than 24h.
         let mut changed = false;
         for item in &mut items {
             if item.status == ItemStatus::Transferring {
                 item.status = ItemStatus::Pending;
                 changed = true;
             }
+        }
+        let now = now_unix();
+        let before = items.len();
+        items.retain(|i| {
+            if matches!(i.status, ItemStatus::Delivered | ItemStatus::Received) {
+                now.saturating_sub(i.updated_at) < 86_400
+            } else {
+                true
+            }
+        });
+        if items.len() != before {
+            changed = true;
         }
         if changed {
             let _ = store.save_queue(&items);

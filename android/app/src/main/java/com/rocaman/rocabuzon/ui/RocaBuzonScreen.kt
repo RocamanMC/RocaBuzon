@@ -39,18 +39,18 @@ import com.rocaman.rocabuzon.R
 import com.rocaman.rocabuzon.data.*
 import java.io.File
 
-private val BgMain = Color(0xFF0D1117)
-private val BgSidebar = Color(0xFF131922)
-private val BgCard = Color(0xFF19212E)
-private val BgInput = Color(0xFF0F151E)
-private val BorderCol = Color(0xFF273245)
-private val TextPrimary = Color(0xFFE6EDF3)
-private val TextSecondary = Color(0xFF9AA6B8)
-private val TextMuted = Color(0xFF64748B)
+private val BgMain = Color(0xFF0B0F14)
+private val BgSidebar = Color(0xFF10161F)
+private val BgCard = Color(0xFF141C27)
+private val BgInput = Color(0xFF0E141C)
+private val BorderCol = Color(0xFF1F2A38)
+private val TextPrimary = Color(0xFFE8EDF5)
+private val TextSecondary = Color(0xFF93A3B8)
+private val TextMuted = Color(0xFF5D6D82)
 private val AccentBlue = Color(0xFF3B82F6)
 private val AccentEmerald = Color(0xFF10B981)
 private val AccentAmber = Color(0xFFF59E0B)
-private val AccentRose = Color(0xFFF43F5E)
+private val AccentRose = Color(0xFFE55B73)
 
 sealed class PendingPayload {
     data class Files(val uris: List<Uri>) : PendingPayload()
@@ -1080,115 +1080,199 @@ private fun ItemCard(
     }
     val isImage = item.kind == ItemKind.File && item.filePath != null && isImagePath(item.filePath)
     val foundUrl = remember(item.messageText) { item.messageText?.let(::extractFirstUrl) }
+    val inlineThumb = remember(item.filePath, isImage) {
+        if (isImage && item.filePath != null) decodeSampledBitmap(item.filePath, 720) else null
+    }
     val (itemIcon, iconTint, iconBg) = when {
-        isImage -> Triple(Icons.Default.Image, Color(0xFF60A5FA), Color(0xFF162F4F))
-        foundUrl != null -> Triple(Icons.Default.Link, Color(0xFF38BDF8), Color(0xFF18344C))
+        isImage -> Triple(Icons.Default.Image, Color(0xFF60A5FA), Color(0xFF132438))
+        foundUrl != null -> Triple(Icons.Default.Link, Color(0xFF38BDF8), Color(0xFF122836))
         item.direction == ItemDirection.Outgoing && item.kind == ItemKind.File ->
-            Triple(Icons.Default.UploadFile, AccentBlue, Color(0xFF1F2D45))
+            Triple(Icons.Default.UploadFile, AccentBlue, Color(0xFF15243A))
         item.direction == ItemDirection.Incoming && item.kind == ItemKind.File ->
-            Triple(Icons.Default.FileDownload, AccentEmerald, Color(0xFF12352C))
+            Triple(Icons.Default.FileDownload, AccentEmerald, Color(0xFF102A24))
         item.direction == ItemDirection.Outgoing && item.kind == ItemKind.Message ->
-            Triple(Icons.Default.ChatBubbleOutline, Color(0xFFA78BDA), Color(0xFF2A2442))
-        else -> Triple(Icons.Default.Forum, Color(0xFF22D3EE), Color(0xFF173242))
+            Triple(Icons.Default.ChatBubbleOutline, Color(0xFFA78BDA), Color(0xFF211C34))
+        else -> Triple(Icons.Default.Forum, Color(0xFF22D3EE), Color(0xFF132833))
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(BgCard)
-            .border(1.dp, BorderCol, RoundedCornerShape(12.dp))
-            .padding(12.dp)
+            .border(1.dp, BorderCol, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Inline photo preview so the user immediately sees the image without tapping "Ver foto"
+        if (inlineThumb != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(170.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(BgInput)
+                    .clickable { onViewPhoto() }
+            ) {
+                Image(
+                    bitmap = inlineThumb.asImageBitmap(),
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xB80B0F14))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        item.deliveryBadge(),
+                        color = badgeColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(iconBg)
-                    .border(1.dp, BorderCol, RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    itemIcon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp)
-                )
+            if (inlineThumb == null) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(iconBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        itemIcon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
             }
-            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     item.title,
                     color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     "${item.peerName} · ${formatBytes(item.sizeBytes)} · ${formatRelativeTime(item.updatedAt)}",
                     color = TextMuted,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(badgeColor.copy(alpha = 0.16f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(item.deliveryBadge(), color = badgeColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            if (inlineThumb == null) {
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(badgeColor.copy(alpha = 0.14f))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        item.deliveryBadge(),
+                        color = badgeColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
+
         if (item.kind == ItemKind.Message && !item.messageText.isNullOrBlank()) {
-            Spacer(Modifier.height(6.dp))
             Text(
                 item.messageText,
                 color = TextSecondary,
                 fontSize = 13.sp,
+                lineHeight = 18.sp,
                 maxLines = 4,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(BgInput)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
             )
         }
-        Spacer(Modifier.height(6.dp))
+
+        // Clean, calm icon action row (no screaming red text buttons!)
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.End
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             if (item.kind == ItemKind.Message && !item.messageText.isNullOrBlank()) {
-                TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                    Text("Copiar", color = AccentEmerald, fontSize = 12.sp)
-                }
+                ActionIconPill(Icons.Default.ContentCopy, "Copiar", AccentEmerald, onCopy)
                 if (foundUrl != null) {
-                    TextButton(onClick = { onOpenUrl(foundUrl) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                        Text("Abrir enlace", color = AccentBlue, fontSize = 12.sp)
-                    }
-                }
-            }
-            if (isImage) {
-                TextButton(onClick = onViewPhoto, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                    Text("Ver foto", color = AccentBlue, fontSize = 12.sp)
+                    Spacer(Modifier.width(6.dp))
+                    ActionIconPill(Icons.Default.OpenInNew, "Enlace", AccentBlue) { onOpenUrl(foundUrl) }
                 }
             }
             if (item.kind == ItemKind.File && item.filePath != null) {
-                TextButton(onClick = onOpen, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                    Text("Abrir", color = TextSecondary, fontSize = 12.sp)
+                if (isImage) {
+                    ActionIconPill(Icons.Default.Fullscreen, "Ampliar", TextSecondary, onViewPhoto)
+                    Spacer(Modifier.width(6.dp))
                 }
+                ActionIconPill(Icons.Default.FolderOpen, "Abrir", TextSecondary, onOpen)
             }
             if (item.status == ItemStatus.Failed) {
-                TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                    Text("Reintentar", color = AccentAmber, fontSize = 12.sp)
-                }
+                Spacer(Modifier.width(6.dp))
+                ActionIconPill(Icons.Default.Refresh, "Reintentar", AccentAmber, onRetry)
             }
-            TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
-                Text("Borrar", color = AccentRose, fontSize = 12.sp)
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(BgInput)
+                    .clickable { onDelete() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.DeleteOutline,
+                    contentDescription = "Borrar",
+                    tint = TextMuted,
+                    modifier = Modifier.size(17.dp)
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun ActionIconPill(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(BgInput)
+            .clickable { onClick() }
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 

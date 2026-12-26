@@ -1,15 +1,22 @@
 package com.rocaman.rocabuzon
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.webkit.MimeTypeMap
 import android.widget.Toast
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -38,6 +45,11 @@ class MainActivity : ComponentActivity() {
     private val updateInfo = mutableStateOf<UpdateInfo?>(null)
     private var pendingCameraFile: File? = null
     private var pendingCameraUri: Uri? = null
+    private var isInForeground: Boolean = false
+
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     private val pickFilesLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -86,6 +98,17 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         engine = P2PEngine(applicationContext)
+        createNotificationChannel()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        engine.onItemReceivedListener = { item ->
+            if (!isInForeground) {
+                showIncomingNotification(item)
+            }
+        }
         engine.start()
         handleShareIntent(intent)
         lifecycleScope.launch {
@@ -156,9 +179,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isInForeground = true
         if (::engine.isInitialized) {
             engine.syncNow()
         }
+    }
+
+    override fun onPause() {
+        isInForeground = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -257,6 +286,47 @@ class MainActivity : ComponentActivity() {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         cm.setPrimaryClip(ClipData.newPlainText("RocaBuzon", text))
         Toast.makeText(this, "Texto copiado", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                "rocabuzon_incoming",
+                "Envíos recibidos",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Avisos cuando recibes un archivo o mensaje en RocaBuzon"
+            }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.createNotificationChannel(ch)
+        }
+    }
+
+    private fun showIncomingNotification(item: QueueItem) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            item.id.hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(this, "rocabuzon_incoming")
+            .setSmallIcon(R.drawable.rocabuzon_logo)
+            .setContentTitle("${item.peerName} te envió algo")
+            .setContentText(item.title)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(item.id.hashCode(), notif)
     }
 
     private fun openUrl(url: String) {
