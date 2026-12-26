@@ -19,10 +19,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.FileProvider
+import androidx.lifecycle.lifecycleScope
 import com.rocaman.rocabuzon.data.QueueItem
+import com.rocaman.rocabuzon.data.UpdateChecker
+import com.rocaman.rocabuzon.data.UpdateInfo
 import com.rocaman.rocabuzon.net.P2PEngine
 import com.rocaman.rocabuzon.ui.PendingPayload
 import com.rocaman.rocabuzon.ui.RocaBuzonScreen
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,6 +35,7 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private lateinit var engine: P2PEngine
     private val pendingPayload = mutableStateOf<PendingPayload?>(null)
+    private val updateInfo = mutableStateOf<UpdateInfo?>(null)
     private var pendingCameraFile: File? = null
     private var pendingCameraUri: Uri? = null
 
@@ -83,13 +88,31 @@ class MainActivity : ComponentActivity() {
         engine = P2PEngine(applicationContext)
         engine.start()
         handleShareIntent(intent)
+        lifecycleScope.launch {
+            updateInfo.value = UpdateChecker.checkForUpdate(applicationContext)
+        }
 
         setContent {
             val snapshot by engine.state.collectAsState()
             val staged by pendingPayload
+            val availableUpdate by updateInfo
             RocaBuzonScreen(
                 snapshot = snapshot,
                 pendingPayload = staged,
+                updateInfo = availableUpdate,
+                onDismissUpdateBanner = { updateInfo.value = null },
+                onOpenRocaStore = { info ->
+                    if (info.rocastoreInstalledPackage == null) {
+                        UpdateChecker.markStoreTipShown(applicationContext)
+                    }
+                    UpdateChecker.openRocaStoreOrWeb(applicationContext, info.rocastoreInstalledPackage)
+                },
+                onDirectUpdateDownload = { info ->
+                    if (info.rocastoreInstalledPackage == null) {
+                        UpdateChecker.markStoreTipShown(applicationContext)
+                    }
+                    UpdateChecker.openUrl(applicationContext, info.directDownloadUrl)
+                },
                 onDismissPending = { pendingPayload.value = null },
                 onConfirmSend = { payload, targetContactId, groupId ->
                     when (payload) {

@@ -63,6 +63,10 @@ sealed class PendingPayload {
 fun RocaBuzonScreen(
     snapshot: AppSnapshot,
     pendingPayload: PendingPayload?,
+    updateInfo: UpdateInfo?,
+    onDismissUpdateBanner: () -> Unit,
+    onOpenRocaStore: (UpdateInfo) -> Unit,
+    onDirectUpdateDownload: (UpdateInfo) -> Unit,
     onDismissPending: () -> Unit,
     onConfirmSend: (PendingPayload, String?, String?) -> Unit,
     onPickFiles: () -> Unit,
@@ -97,7 +101,14 @@ fun RocaBuzonScreen(
     var editingGroup by remember { mutableStateOf<DeviceGroup?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showCloseConfirm by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
     var viewingPhoto by remember { mutableStateOf<QueueItem?>(null) }
+
+    LaunchedEffect(updateInfo?.latestVersionCode) {
+        if (updateInfo != null && updateInfo.showInstallStoreTip) {
+            showUpdateDialog = true
+        }
+    }
 
     val pendingOutgoingCount = remember(snapshot.items) {
         snapshot.items.count { it.direction == ItemDirection.Outgoing && it.status == ItemStatus.Pending }
@@ -265,7 +276,57 @@ fun RocaBuzonScreen(
                 .padding(padding)
         ) {
             if (currentTab == 0) {
-                // Action grid (estilo LocalSend: Archivo / Carpeta / Texto / Pegar)
+                if (updateInfo != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 12.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF102A33))
+                            .border(1.dp, AccentEmerald.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .clickable { showUpdateDialog = true }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Default.SystemUpdate,
+                                contentDescription = null,
+                                tint = AccentEmerald,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    "Nueva versión v${updateInfo.latestVersionName} disponible",
+                                    color = TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    if (updateInfo.rocastoreInstalledPackage != null) {
+                                        "Recomendado: actualizar desde RocaStore"
+                                    } else {
+                                        "Recomendado con RocaStore o descarga directa"
+                                    },
+                                    color = AccentEmerald,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { showUpdateDialog = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("Ver", color = AccentEmerald, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+                // Action grid (estilo LocalSend: Archivo / Carpeta / Texto / Pegar / Foto)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -831,6 +892,99 @@ fun RocaBuzonScreen(
                 val err = onSaveContact(contact)
                 if (err == null) showContactDialog = false
                 err
+            }
+        )
+    }
+
+    if (showUpdateDialog && updateInfo != null) {
+        val hasStore = updateInfo.rocastoreInstalledPackage != null
+        AlertDialog(
+            onDismissRequest = { showUpdateDialog = false },
+            containerColor = BgSidebar,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.SystemUpdate,
+                        contentDescription = null,
+                        tint = AccentEmerald,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Actualización v${updateInfo.latestVersionName}",
+                        color = TextPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        updateInfo.changelog,
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF102A33))
+                            .border(1.dp, AccentEmerald.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            if (hasStore) {
+                                "Tienes RocaStore instalada. Recomendamos actualizar desde ahí para no tener que autorizar fuentes desconocidas cada vez."
+                            } else {
+                                "Recomendamos instalar RocaStore: así solo autorizas una fuente de instalación en Android para todas las apps de Rocaman."
+                            },
+                            color = Color(0xFFA7F3D0),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            showUpdateDialog = false
+                            onOpenRocaStore(updateInfo)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = AccentEmerald),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            if (hasStore) "Actualizar desde RocaStore (Recomendado)"
+                            else "Descargar RocaStore (Recomendado)",
+                            color = Color(0xFF042F2E),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showUpdateDialog = false
+                            onDirectUpdateDownload(updateInfo)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, BorderCol)
+                    ) {
+                        Text(
+                            "Descargar actualización aquí",
+                            color = TextPrimary,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = {
+                    showUpdateDialog = false
+                    onDismissUpdateBanner()
+                }) { Text("Más tarde", color = TextSecondary) }
             }
         )
     }
