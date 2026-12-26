@@ -2,5 +2,6 @@
 <paths>
     <files-path name="received" path="received/" />
     <files-path name="outbox" path="outbox/" />
+    <cache-path name="camera" path="camera_photos/" />
     <external-path name="downloads" path="Download/RocaBuzon/" />
 </paths>

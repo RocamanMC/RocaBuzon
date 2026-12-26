@@ -24,16 +24,26 @@ import com.rocaman.rocabuzon.net.P2PEngine
 import com.rocaman.rocabuzon.ui.PendingPayload
 import com.rocaman.rocabuzon.ui.RocaBuzonScreen
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private lateinit var engine: P2PEngine
     private val pendingPayload = mutableStateOf<PendingPayload?>(null)
+    private var pendingCameraFile: File? = null
+    private var pendingCameraUri: Uri? = null
 
     private val pickFilesLauncher = registerForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
-            pendingPayload.value = PendingPayload.Files(uris)
+            val current = pendingPayload.value
+            if (current is PendingPayload.Files) {
+                pendingPayload.value = PendingPayload.Files(current.uris + uris)
+            } else {
+                pendingPayload.value = PendingPayload.Files(uris)
+            }
         }
     }
 
@@ -42,6 +52,25 @@ class MainActivity : ComponentActivity() {
     ) { treeUri ->
         if (treeUri != null) {
             pendingPayload.value = PendingPayload.Folder(treeUri)
+        }
+    }
+
+    private val takePictureLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { saved ->
+        val uri = pendingCameraUri
+        val file = pendingCameraFile
+        pendingCameraUri = null
+        pendingCameraFile = null
+        if (saved && uri != null) {
+            val current = pendingPayload.value
+            if (current is PendingPayload.Files) {
+                pendingPayload.value = PendingPayload.Files(current.uris + uri)
+            } else {
+                pendingPayload.value = PendingPayload.Files(listOf(uri))
+            }
+        } else {
+            runCatching { file?.delete() }
         }
     }
 
@@ -72,6 +101,14 @@ class MainActivity : ComponentActivity() {
                 },
                 onPickFiles = { pickFilesLauncher.launch(arrayOf("*/*")) },
                 onPickFolder = { pickFolderLauncher.launch(null) },
+                onTakePhoto = { launchCamera() },
+                onRemovePendingFile = { uri ->
+                    val current = pendingPayload.value
+                    if (current is PendingPayload.Files) {
+                        val next = current.uris.filter { it != uri }
+                        pendingPayload.value = if (next.isEmpty()) null else PendingPayload.Files(next)
+                    }
+                },
                 onStageText = { text ->
                     if (text.isNotBlank()) pendingPayload.value = PendingPayload.Text(text)
                 },
@@ -160,6 +197,20 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             intent.getParcelableExtra<Uri>(key)
         }
+
+    private fun launchCamera() {
+        runCatching {
+            val dir = File(cacheDir, "camera_photos").apply { mkdirs() }
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+            val file = File(dir, "Foto_$stamp.jpg")
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            pendingCameraFile = file
+            pendingCameraUri = uri
+            takePictureLauncher.launch(uri)
+        }.onFailure {
+            Toast.makeText(this, "No se pudo abrir la cámara", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private fun openItem(item: QueueItem) {
         val path = item.filePath ?: return

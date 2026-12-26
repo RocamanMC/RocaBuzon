@@ -67,6 +67,8 @@ fun RocaBuzonScreen(
     onConfirmSend: (PendingPayload, String?, String?) -> Unit,
     onPickFiles: () -> Unit,
     onPickFolder: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onRemovePendingFile: (Uri) -> Unit,
     onStageText: (String) -> Unit,
     onPasteClipboard: () -> Unit,
     onSync: () -> Unit,
@@ -312,6 +314,14 @@ fun RocaBuzonScreen(
                             onClick = onPasteClipboard
                         )
                     }
+                    SendActionTile(
+                        icon = Icons.Default.PhotoCamera,
+                        label = "Foto (cámara)",
+                        accent = Color(0xFF06B6D4),
+                        highlighted = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onTakePhoto
+                    )
                 }
 
                 // Active target chip
@@ -764,6 +774,9 @@ fun RocaBuzonScreen(
             groups = snapshot.groups,
             discovered = snapshot.discovered,
             onDismiss = onDismissPending,
+            onTakeAnotherPhoto = onTakePhoto,
+            onAddMoreFiles = onPickFiles,
+            onRemoveFile = onRemovePendingFile,
             onPickContact = { targetId -> onConfirmSend(pendingPayload, targetId, null) },
             onPickGroup = { groupId -> onConfirmSend(pendingPayload, null, groupId) }
         )
@@ -1423,6 +1436,9 @@ private fun RecipientPickerDialog(
     groups: List<DeviceGroup>,
     discovered: Map<String, DiscoveredPeer>,
     onDismiss: () -> Unit,
+    onTakeAnotherPhoto: () -> Unit,
+    onAddMoreFiles: () -> Unit,
+    onRemoveFile: (Uri) -> Unit,
     onPickContact: (String?) -> Unit,
     onPickGroup: (String) -> Unit
 ) {
@@ -1450,55 +1466,206 @@ private fun RecipientPickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Vista previa de lo que se va a enviar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(BgInput)
-                        .border(1.dp, BorderCol, RoundedCornerShape(10.dp))
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (thumbBitmap != null) {
-                        Image(
-                            bitmap = thumbBitmap.asImageBitmap(),
-                            contentDescription = previewCardData.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, BorderCol, RoundedCornerShape(8.dp))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(BgCard)
-                                .border(1.dp, BorderCol, RoundedCornerShape(8.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(previewCardData.emoji, fontSize = 20.sp)
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                if (payload is PendingPayload.Files && payload.uris.size > 1) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(BgInput)
+                            .border(1.dp, BorderCol, RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
                             previewCardData.title,
                             color = TextPrimary,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            previewCardData.subtitle,
-                            color = if (previewCardData.highlightSubtitle) AccentBlue else TextMuted,
-                            fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            payload.uris.forEach { uri ->
+                                val itemThumb = remember(uri) {
+                                    val (n, _) = queryUriMeta(context, uri)
+                                    val mime = context.contentResolver.getType(uri).orEmpty()
+                                    if (mime.startsWith("image/") || isImagePath(n)) {
+                                        decodeSampledUriBitmap(context, uri, 180)
+                                    } else {
+                                        null
+                                    }
+                                }
+                                Box(modifier = Modifier.size(62.dp)) {
+                                    if (itemThumb != null) {
+                                        Image(
+                                            bitmap = itemThumb.asImageBitmap(),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .border(1.dp, BorderCol, RoundedCornerShape(8.dp))
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(BgCard)
+                                                .border(1.dp, BorderCol, RoundedCornerShape(8.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Default.InsertDriveFile,
+                                                contentDescription = null,
+                                                tint = AccentBlue,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(2.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xCC0D1117))
+                                            .clickable { onRemoveFile(uri) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = "Quitar",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(BgInput)
+                            .border(1.dp, BorderCol, RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (thumbBitmap != null) {
+                            Image(
+                                bitmap = thumbBitmap.asImageBitmap(),
+                                contentDescription = previewCardData.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, BorderCol, RoundedCornerShape(8.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(BgCard)
+                                    .border(1.dp, BorderCol, RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    when (payload) {
+                                        is PendingPayload.Folder -> Icons.Default.FolderZip
+                                        is PendingPayload.Text -> if (previewCardData.highlightSubtitle) Icons.Default.Link else Icons.Default.ChatBubbleOutline
+                                        is PendingPayload.Files -> Icons.Default.InsertDriveFile
+                                    },
+                                    contentDescription = null,
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                previewCardData.title,
+                                color = TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                previewCardData.subtitle,
+                                color = if (previewCardData.highlightSubtitle) AccentBlue else TextMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (payload is PendingPayload.Files) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF102A33))
+                                .border(1.dp, Color(0xFF06B6D4).copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                .clickable { onTakeAnotherPhoto() }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                Icons.Default.AddAPhoto,
+                                contentDescription = null,
+                                tint = Color(0xFF22D3EE),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                "Otra foto",
+                                color = Color(0xFF67E8F9),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(BgCard)
+                                .border(1.dp, BorderCol, RoundedCornerShape(10.dp))
+                                .clickable { onAddMoreFiles() }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = null,
+                                tint = AccentBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "Más archivos",
+                                color = TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(2.dp))
