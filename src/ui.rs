@@ -44,6 +44,13 @@ enum ActiveField {
     SettingsName,
     SettingsVlan,
     SettingsPin,
+    ChatInput,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainViewMode {
+    Inbox,
+    Chat,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +80,8 @@ pub struct RocaBuzonApp {
     snapshot: AppSnapshot,
     logo_image: Arc<Image>,
     selected_contact_id: Option<String>,
+    main_mode: MainViewMode,
+    chat_draft: String,
     status_filter: StatusFilter,
     search_query: String,
 
@@ -167,6 +176,8 @@ impl RocaBuzonApp {
             snapshot,
             logo_image,
             selected_contact_id: None,
+            main_mode: MainViewMode::Inbox,
+            chat_draft: String::new(),
             status_filter: StatusFilter::All,
             search_query: String::new(),
             modal: ModalKind::None,
@@ -215,6 +226,18 @@ impl RocaBuzonApp {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.snapshot = self.core.snapshot();
         cx.notify();
+    }
+
+    fn send_chat_draft(&mut self, cx: &mut Context<Self>) {
+        let text = self.chat_draft.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let target = self.selected_contact_id.clone();
+        if self.core.enqueue_message(text, target).is_ok() {
+            self.chat_draft.clear();
+            self.refresh(cx);
+        }
     }
 
     fn open_photo_viewer(&mut self, title: String, path: PathBuf, size_bytes: u64, cx: &mut Context<Self>) {
@@ -751,6 +774,7 @@ impl RocaBuzonApp {
                 | ActiveField::SettingsVlan
                 | ActiveField::SettingsPin => self.submit_settings(cx),
                 ActiveField::GroupName => self.submit_group(cx),
+                ActiveField::ChatInput => self.send_chat_draft(cx),
                 ActiveField::Search => {}
             },
             "tab" => {
@@ -798,6 +822,7 @@ impl RocaBuzonApp {
             ActiveField::SettingsName => self.cfg_name.push_str(text),
             ActiveField::SettingsVlan => self.cfg_vlan_name.push_str(text),
             ActiveField::SettingsPin => self.cfg_network_pin.push_str(text),
+            ActiveField::ChatInput => self.chat_draft.push_str(text),
         }
     }
 
@@ -835,6 +860,9 @@ impl RocaBuzonApp {
             }
             ActiveField::SettingsPin => {
                 self.cfg_network_pin.pop();
+            }
+            ActiveField::ChatInput => {
+                self.chat_draft.pop();
             }
         }
     }
@@ -1564,18 +1592,89 @@ impl RocaBuzonApp {
                             .min_w(px(220.0))
                             .flex()
                             .flex_col()
+                            .gap_1()
                             .child(
                                 div()
-                                    .text_lg()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(header_title),
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .text_lg()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(header_title),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .p_0p5()
+                                            .rounded_md()
+                                            .bg(rgb(BG_INPUT))
+                                            .border_1()
+                                            .border_color(rgb(BORDER))
+                                            .child(
+                                                div()
+                                                    .id("mode-inbox")
+                                                    .px_2p5()
+                                                    .py_0p5()
+                                                    .rounded_sm()
+                                                    .text_xs()
+                                                    .cursor_pointer()
+                                                    .bg(rgb(if self.main_mode == MainViewMode::Inbox {
+                                                        0x1e3a5f
+                                                    } else {
+                                                        BG_INPUT
+                                                    }))
+                                                    .text_color(rgb(if self.main_mode == MainViewMode::Inbox {
+                                                        TEXT_PRIMARY
+                                                    } else {
+                                                        TEXT_MUTED
+                                                    }))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.main_mode = MainViewMode::Inbox;
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Buzón"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("mode-chat")
+                                                    .px_2p5()
+                                                    .py_0p5()
+                                                    .rounded_sm()
+                                                    .text_xs()
+                                                    .cursor_pointer()
+                                                    .bg(rgb(if self.main_mode == MainViewMode::Chat {
+                                                        0x1e3a5f
+                                                    } else {
+                                                        BG_INPUT
+                                                    }))
+                                                    .text_color(rgb(if self.main_mode == MainViewMode::Chat {
+                                                        TEXT_PRIMARY
+                                                    } else {
+                                                        TEXT_MUTED
+                                                    }))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.main_mode = MainViewMode::Chat;
+                                                        this.active_field = Some(ActiveField::ChatInput);
+                                                        this.focus_handle.focus(window, cx);
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Chat"),
+                                            ),
+                                    ),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child("Los envíos se guardan en tu cola y se entregan al instante cuando el otro equipo se conecta."),
+                                    .child(if self.main_mode == MainViewMode::Chat {
+                                        "Conversación instantánea con aviso PUSH (y cola offline si está apagado)."
+                                    } else {
+                                        "Los envíos se guardan en tu cola y se entregan al instante cuando el otro equipo se conecta."
+                                    }),
                             ),
                     )
                     .child(
@@ -1802,48 +1901,53 @@ impl RocaBuzonApp {
                             ),
                     ),
             )
-            // Item list
-            .child(
-                div()
-                    .id("items-scroll")
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_y_scroll()
-                    .p_5()
-                    .flex()
-                    .flex_col()
-                    .gap_2p5()
-                    .when(!has_items, |this| {
-                        this.child(
-                            div()
-                                .mt_12()
-                                .p_8()
-                                .rounded_xl()
-                                .bg(rgb(BG_CARD))
-                                .border_1()
-                                .border_color(rgb(BORDER))
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .gap_2()
-                                .child(div().text_2xl().child("📭"))
-                                .child(
-                                    div()
-                                        .text_base()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child("No hay elementos para mostrar"),
-                                )
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(rgb(TEXT_MUTED))
-                                        .child("Arrastra archivos o carpetas aquí, o usa Archivo / Carpeta / Texto / Pegar."),
-                                ),
-                        )
-                    })
-                    .children(item_cards),
-            )
+            // Item list or Chat conversation
+            .when(self.main_mode == MainViewMode::Chat, |this| {
+                this.child(self.render_chat_view(cx))
+            })
+            .when(self.main_mode == MainViewMode::Inbox, |this| {
+                this.child(
+                    div()
+                        .id("items-scroll")
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .p_5()
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .when(!has_items, |this| {
+                            this.child(
+                                div()
+                                    .mt_12()
+                                    .p_8()
+                                    .rounded_xl()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(div().text_2xl().child("📭"))
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child("No hay elementos para mostrar"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child("Arrastra archivos o carpetas aquí, o usa Archivo / Carpeta / Texto / Pegar."),
+                                    ),
+                            )
+                        })
+                        .children(item_cards),
+                )
+            })
             // Status bar
             .child(
                 div()
@@ -1883,6 +1987,318 @@ impl RocaBuzonApp {
                             } else {
                                 "Esperando conexión del destinatario..."
                             }),
+                    ),
+            )
+    }
+
+    fn render_chat_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let selected_contact = self
+            .selected_contact_id
+            .as_ref()
+            .and_then(|id| self.snapshot.contacts.iter().find(|c| &c.id == id))
+            .cloned();
+
+        let mut msgs: Vec<QueueItem> = self
+            .snapshot
+            .items
+            .iter()
+            .filter(|item| {
+                let Some(contact) = &selected_contact else {
+                    return true;
+                };
+                item.peer_id.as_deref() == Some(contact.id.as_str())
+                    || (contact.device_id.is_some()
+                        && item.peer_id.as_deref() == contact.device_id.as_deref())
+                    || item
+                        .peer_ip
+                        .as_deref()
+                        .is_some_and(|ip| contact.matches_ip(ip))
+                    || item.peer_name == contact.name
+            })
+            .cloned()
+            .collect();
+        msgs.sort_by_key(|m| m.created_at);
+
+        let mut bubbles = Vec::with_capacity(msgs.len());
+        for item in msgs {
+            let is_out = item.direction == ItemDirection::Outgoing;
+            let is_img = item.kind == ItemKind::File
+                && item
+                    .file_path
+                    .as_ref()
+                    .is_some_and(|p| p.is_file() && is_image_path(p));
+            let thumb = if is_img {
+                item.file_path.as_ref().and_then(|p| {
+                    if !self.card_thumbs.contains_key(p) {
+                        if let (Some(fmt), Ok(bytes)) = (image_format_for_path(p), std::fs::read(p))
+                        {
+                            self.card_thumbs
+                                .insert(p.clone(), Arc::new(Image::from_bytes(fmt, bytes)));
+                        }
+                    }
+                    self.card_thumbs.get(p).cloned()
+                })
+            } else {
+                None
+            };
+            let copy_text = item.message_text.clone();
+            let found_url = copy_text.as_deref().and_then(extract_first_url);
+            let open_path = item.file_path.clone();
+            let photo_title = item.title.clone();
+            let photo_size = item.size_bytes;
+
+            let bubble = div()
+                .w_full()
+                .flex()
+                .when(is_out, |d| d.justify_end())
+                .when(!is_out, |d| d.justify_start())
+                .child(
+                    div()
+                        .max_w(px(520.0))
+                        .p_3()
+                        .rounded_lg()
+                        .bg(rgb(if is_out { 0x193354 } else { 0x16202e }))
+                        .border_1()
+                        .border_color(rgb(if is_out { 0x284b78 } else { BORDER }))
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .when(!is_out && selected_contact.is_none(), |d| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(ACCENT_EMERALD))
+                                    .child(item.peer_name.clone()),
+                            )
+                        })
+                        .when_some(thumb, |d, img_arc| {
+                            let p = open_path.clone().unwrap_or_default();
+                            let t = photo_title.clone();
+                            d.child(
+                                div()
+                                    .id(SharedString::from(format!("chat-thumb-{}", item.id)))
+                                    .w(px(260.0))
+                                    .h(px(160.0))
+                                    .rounded_md()
+                                    .overflow_hidden()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_photo_viewer(t.clone(), p.clone(), photo_size, cx);
+                                    }))
+                                    .child(img(img_arc).w_full().h_full().object_fit(ObjectFit::Cover)),
+                            )
+                        })
+                        .when(item.kind == ItemKind::Message, |d| {
+                            d.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(
+                                        item.message_text
+                                            .clone()
+                                            .unwrap_or_else(|| item.title.clone()),
+                                    ),
+                            )
+                        })
+                        .when(item.kind == ItemKind::File && !is_img, |d| {
+                            let p = open_path.clone();
+                            d.child(
+                                div()
+                                    .id(SharedString::from(format!("chat-file-{}", item.id)))
+                                    .text_sm()
+                                    .text_color(rgb(0x93c5fd))
+                                    .cursor_pointer()
+                                    .on_click(move |_, _, _| {
+                                        if let Some(fp) = &p {
+                                            open_in_file_manager(fp);
+                                        }
+                                    })
+                                    .child(format!("{} ({})", item.title, format_bytes(item.size_bytes))),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_4()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .when_some(copy_text, |r, txt| {
+                                            r.child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "chat-copy-{}",
+                                                        item.id
+                                                    )))
+                                                    .text_xs()
+                                                    .text_color(rgb(ACCENT_EMERALD))
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        cx.write_to_clipboard(
+                                                            ClipboardItem::new_string(txt.clone()),
+                                                        );
+                                                        this.core.set_event(
+                                                            "Texto copiado al portapapeles",
+                                                        );
+                                                        this.refresh(cx);
+                                                    }))
+                                                    .child("Copiar"),
+                                            )
+                                        })
+                                        .when_some(found_url, |r, url| {
+                                            r.child(
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "chat-url-{}",
+                                                        item.id
+                                                    )))
+                                                    .text_xs()
+                                                    .text_color(rgb(0x60a5fa))
+                                                    .cursor_pointer()
+                                                    .on_click(move |_, _, _| {
+                                                        open_url_in_browser(&url);
+                                                    })
+                                                    .child("Abrir enlace"),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_MUTED))
+                                        .child(format!(
+                                            "{} · {}",
+                                            format_relative_time(item.updated_at),
+                                            if is_out {
+                                                item.delivery_badge()
+                                            } else {
+                                                "Recibido".to_string()
+                                            }
+                                        )),
+                                ),
+                        ),
+                );
+            bubbles.push(bubble);
+        }
+
+        let focused = self.active_field == Some(ActiveField::ChatInput);
+        let placeholder = if let Some(c) = &selected_contact {
+            format!("Escribe un mensaje para {}...", c.name)
+        } else {
+            "Escribe un mensaje para enviar...".to_string()
+        };
+        let draft_display = if self.chat_draft.is_empty() {
+            placeholder
+        } else if focused {
+            format!("{}|", self.chat_draft)
+        } else {
+            self.chat_draft.clone()
+        };
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("chat-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_5()
+                    .flex()
+                    .flex_col()
+                    .gap_2p5()
+                    .when(bubbles.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mt_12()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_sm()
+                                .text_color(rgb(TEXT_MUTED))
+                                .child("Sin mensajes todavía. Escribe abajo para hablar al instante."),
+                        )
+                    })
+                    .children(bubbles),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px_4()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(rgb(BORDER))
+                    .bg(rgb(BG_SIDEBAR))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("chat-attach")
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.pick_and_send_files(cx);
+                            }))
+                            .child("Archivo"),
+                    )
+                    .child(
+                        div()
+                            .id("chat-input")
+                            .flex_1()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(BG_INPUT))
+                            .border_1()
+                            .border_color(rgb(if focused { BORDER_FOCUS } else { BORDER }))
+                            .text_sm()
+                            .text_color(rgb(if self.chat_draft.is_empty() {
+                                TEXT_MUTED
+                            } else {
+                                TEXT_PRIMARY
+                            }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.active_field = Some(ActiveField::ChatInput);
+                                this.focus_handle.focus(window, cx);
+                                cx.notify();
+                            }))
+                            .child(draft_display),
+                    )
+                    .child(
+                        div()
+                            .id("chat-send")
+                            .px_4()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(ACCENT_BLUE))
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.send_chat_draft(cx);
+                            }))
+                            .child("Enviar"),
                     ),
             )
     }

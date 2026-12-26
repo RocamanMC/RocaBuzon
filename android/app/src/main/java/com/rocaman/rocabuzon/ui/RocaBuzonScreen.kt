@@ -256,8 +256,21 @@ fun RocaBuzonScreen(
                     NavigationBarItem(
                         selected = currentTab == 1,
                         onClick = { currentTab = 1 },
+                        icon = { Icon(Icons.Default.ChatBubbleOutline, contentDescription = "Chat") },
+                        label = { Text("Chat", fontWeight = if (currentTab == 1) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = AccentBlue,
+                            selectedTextColor = TextPrimary,
+                            indicatorColor = Color(0xFF1E2B42),
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted
+                        )
+                    )
+                    NavigationBarItem(
+                        selected = currentTab == 2,
+                        onClick = { currentTab = 2 },
                         icon = { Icon(Icons.Default.Devices, contentDescription = "Equipos") },
-                        label = { Text("Equipos (${snapshot.contacts.size})", fontWeight = if (currentTab == 1) FontWeight.SemiBold else FontWeight.Normal) },
+                        label = { Text("Equipos (${snapshot.contacts.size})", fontWeight = if (currentTab == 2) FontWeight.SemiBold else FontWeight.Normal) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = AccentBlue,
                             selectedTextColor = TextPrimary,
@@ -538,7 +551,7 @@ fun RocaBuzonScreen(
                                             .clip(RoundedCornerShape(20.dp))
                                             .background(Color(0xFF1E2B42))
                                             .border(1.dp, AccentBlue.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                                            .clickable { currentTab = 1 }
+                                            .clickable { currentTab = 2 }
                                             .padding(horizontal = 14.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -573,6 +586,21 @@ fun RocaBuzonScreen(
                         }
                     }
                 }
+            } else if (currentTab == 1) {
+                // Chat tab (conversación en tiempo real usando la misma cola P2P + PUSH)
+                ChatTabContent(
+                    snapshot = snapshot,
+                    initialContactId = selectedContactId,
+                    onSendText = { text, contactId, groupId ->
+                        onConfirmSend(PendingPayload.Text(text), contactId, groupId)
+                    },
+                    onPickFiles = onPickFiles,
+                    onTakePhoto = onTakePhoto,
+                    onOpenItem = onOpenItem,
+                    onViewPhoto = { viewingPhoto = it },
+                    onCopyText = onCopyText,
+                    onOpenUrl = onOpenUrl
+                )
             } else {
                 // Equipos tab
                 Row(
@@ -2139,6 +2167,316 @@ private fun presetIconVector(key: String): ImageVector = when (key) {
     "shield" -> Icons.Default.Security
     "folder" -> Icons.Default.Folder
     else -> Icons.Default.Devices
+}
+
+@Composable
+private fun ChatTabContent(
+    snapshot: AppSnapshot,
+    initialContactId: String?,
+    onSendText: (String, String?, String?) -> Unit,
+    onPickFiles: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onOpenItem: (QueueItem) -> Unit,
+    onViewPhoto: (QueueItem) -> Unit,
+    onCopyText: (String) -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    var chatContactId by remember { mutableStateOf<String?>(initialContactId) }
+    var chatGroupId by remember { mutableStateOf<String?>(null) }
+    var draft by remember { mutableStateOf("") }
+
+    val selectedContact = remember(chatContactId, snapshot.contacts) {
+        snapshot.contacts.firstOrNull { it.id == chatContactId }
+    }
+    val selectedGroup = remember(chatGroupId, snapshot.groups) {
+        snapshot.groups.firstOrNull { it.id == chatGroupId }
+    }
+
+    val messages = remember(snapshot.items, chatContactId, chatGroupId, selectedContact) {
+        snapshot.items
+            .filter { item ->
+                when {
+                    selectedGroup != null -> item.groupId == selectedGroup.id
+                    selectedContact != null -> item.peerId == selectedContact.id ||
+                        item.peerId == selectedContact.deviceId ||
+                        (item.peerIp != null && selectedContact.matchesIp(item.peerIp))
+                    else -> true
+                }
+            }
+            .sortedBy { it.createdAt }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Horizontal peer/group selector strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(BgSidebar)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ChatTargetChip(
+                label = "General",
+                online = false,
+                selected = chatContactId == null && chatGroupId == null,
+                onClick = { chatContactId = null; chatGroupId = null }
+            )
+            snapshot.groups.forEach { grp ->
+                ChatTargetChip(
+                    label = grp.name,
+                    online = false,
+                    selected = chatGroupId == grp.id,
+                    onClick = { chatGroupId = grp.id; chatContactId = null }
+                )
+            }
+            snapshot.contacts.forEach { c ->
+                val online = snapshot.discovered[c.deviceId]?.let { nowUnix() - it.lastSeen <= 65 } == true ||
+                    snapshot.discovered.values.any {
+                        (c.matchesIp(it.ip) || (it.tailscaleIp != null && c.matchesIp(it.tailscaleIp))) &&
+                            nowUnix() - it.lastSeen <= 65
+                    }
+                ChatTargetChip(
+                    label = c.name,
+                    online = online,
+                    selected = chatContactId == c.id,
+                    onClick = { chatContactId = c.id; chatGroupId = null }
+                )
+            }
+        }
+        HorizontalDivider(color = BorderCol, thickness = 1.dp)
+
+        // Messages list
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (messages.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Default.ChatBubbleOutline,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                when {
+                                    selectedContact != null -> "Empieza a hablar con ${selectedContact.name}"
+                                    selectedGroup != null -> "Empieza a hablar en ${selectedGroup.name}"
+                                    else -> "Sin mensajes todavía"
+                                },
+                                color = TextMuted,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(messages, key = { "chat-${it.id}-${it.direction.wire}" }) { item ->
+                    val isOut = item.direction == ItemDirection.Outgoing
+                    val isImage = item.kind == ItemKind.File && item.filePath != null && isImagePath(item.filePath)
+                    val thumb = remember(item.filePath, isImage) {
+                        if (isImage && item.filePath != null) decodeSampledBitmap(item.filePath, 540) else null
+                    }
+                    val url = remember(item.messageText) { item.messageText?.let(::extractFirstUrl) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isOut) Arrangement.End else Arrangement.Start
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 285.dp)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = 14.dp,
+                                        topEnd = 14.dp,
+                                        bottomStart = if (isOut) 14.dp else 4.dp,
+                                        bottomEnd = if (isOut) 4.dp else 14.dp
+                                    )
+                                )
+                                .background(if (isOut) Color(0xFF193354) else Color(0xFF16202E))
+                                .border(1.dp, if (isOut) Color(0xFF284B78) else BorderCol, RoundedCornerShape(14.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (!isOut && chatContactId == null) {
+                                Text(
+                                    item.peerName,
+                                    color = AccentEmerald,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            if (thumb != null) {
+                                Image(
+                                    bitmap = thumb.asImageBitmap(),
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(145.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { onViewPhoto(item) }
+                                )
+                            }
+                            if (item.kind == ItemKind.Message && !item.messageText.isNullOrBlank()) {
+                                Text(
+                                    item.messageText,
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp
+                                )
+                            } else if (thumb == null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { onOpenItem(item) }
+                                ) {
+                                    Icon(
+                                        Icons.Default.InsertDriveFile,
+                                        contentDescription = null,
+                                        tint = AccentBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        item.title,
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (item.kind == ItemKind.Message && !item.messageText.isNullOrBlank()) {
+                                        Text(
+                                            "Copiar",
+                                            color = AccentEmerald,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.clickable { onCopyText(item.messageText) }
+                                        )
+                                    }
+                                    if (url != null) {
+                                        Text(
+                                            "Abrir",
+                                            color = Color(0xFF60A5FA),
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.clickable { onOpenUrl(url) }
+                                        )
+                                    }
+                                }
+                                Text(
+                                    "${formatRelativeTime(item.updatedAt)} · ${if (isOut) item.deliveryBadge() else "✓"}",
+                                    color = TextMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Composer bar
+        HorizontalDivider(color = BorderCol, thickness = 1.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(BgSidebar)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            IconButton(onClick = onPickFiles, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Default.AttachFile, contentDescription = "Archivo", tint = TextSecondary, modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onTakePhoto, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Default.PhotoCamera, contentDescription = "Foto", tint = Color(0xFF22D3EE), modifier = Modifier.size(20.dp))
+            }
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = { Text("Escribe un mensaje...", color = TextMuted, fontSize = 13.sp) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(22.dp),
+                colors = darkFieldColors()
+            )
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (draft.isNotBlank()) AccentBlue else BgCard)
+                    .clickable(enabled = draft.isNotBlank()) {
+                        val txt = draft.trim()
+                        if (txt.isNotEmpty()) {
+                            onSendText(txt, chatContactId, chatGroupId)
+                            draft = ""
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.Send,
+                    contentDescription = "Enviar",
+                    tint = if (draft.isNotBlank()) Color.White else TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatTargetChip(
+    label: String,
+    online: Boolean,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) Color(0xFF1E3A5F) else BgCard)
+            .border(1.dp, if (selected) AccentBlue else BorderCol, RoundedCornerShape(18.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (online) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(AccentEmerald)
+            )
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            label,
+            color = if (selected) TextPrimary else TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
+    }
 }
 
 @Composable
