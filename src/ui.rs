@@ -1271,7 +1271,11 @@ impl RocaBuzonApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(rgb(if online { ACCENT_EMERALD } else { 0x60a5fa }))
-                                            .child(contact_monogram(&c.name)),
+                                            .child(if c.icon == "auto" || c.icon.trim().is_empty() {
+                                                contact_monogram(&c.name)
+                                            } else {
+                                                device_badge_code(&c.icon).to_string()
+                                            }),
                                     )
                                     .child(
                                         div()
@@ -4038,6 +4042,28 @@ impl RocaBuzonApp {
                     .flex()
                     .flex_wrap()
                     .gap_1p5()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("icon-{for_settings}-auto")))
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(rgb(if selected == "auto" || selected.is_empty() { 0x1e3a5f } else { BG_INPUT }))
+                            .border_1()
+                            .border_color(rgb(if selected == "auto" || selected.is_empty() { ACCENT_BLUE } else { BORDER }))
+                            .text_xs()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if for_settings {
+                                    this.cfg_icon = "auto".to_string();
+                                } else {
+                                    this.form_icon = "auto".to_string();
+                                }
+                                cx.notify();
+                            }))
+                            .child("RM Iniciales"),
+                    )
                     .children(ICON_PRESETS.iter().map(|(key, label)| {
                         let k = (*key).to_string();
                         let active = selected == *key;
@@ -4060,7 +4086,7 @@ impl RocaBuzonApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(format!("{} {label}", icon_glyph(key)))
+                            .child(format!("{}  {label}", device_badge_code(key)))
                     })),
             )
     }
