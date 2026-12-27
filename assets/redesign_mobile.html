@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RocaBuzon Móvil — Propuesta de Rediseño</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    color: var(--foreground, #e8edf5);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 4px 0 8px;
+    gap: 10px;
+  }
+  .caption {
+    width: 100%;
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted-foreground, #8b9bb0);
+  }
+  .caption strong { color: var(--foreground, #e8edf5); }
+
+  /* Phone Frame */
+  .phone {
+    width: 344px;
+    border-radius: 34px;
+    background: #0b0f14;
+    border: 6px solid #1e2733;
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .notch {
+    height: 20px;
+    background: #0f151d;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .pill-cam {
+    width: 68px;
+    height: 5px;
+    border-radius: 99px;
+    background: #232d3b;
+  }
+
+  /* Header */
+  .m-header {
+    background: #0f151d;
+    border-bottom: 1px solid #1b2430;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .m-brand { display: flex; align-items: center; gap: 9px; }
+  .m-brand img { width: 32px; height: 32px; border-radius: 9px; display: block; }
+  .m-title { font-size: 15px; font-weight: 700; color: #eef2f7; line-height: 1.1; }
+  .m-sub { font-size: 10px; color: #34d399; display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; display: inline-block; }
+  .dot.off { background: #475569; }
+  .m-acts { display: flex; gap: 6px; }
+  .m-ibtn {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: #141c27;
+    border: 1px solid #1f2a38;
+    color: #93a3b8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .m-ibtn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+  /* Body */
+  .m-body {
+    flex: 1;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 492px;
+  }
+
+  /* Quick Send Grid (clean icons, no emojis) */
+  .send-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .st {
+    background: #131b26;
+    border: 1px solid #1d2735;
+    border-radius: 12px;
+    padding: 9px 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    color: #cbd5e1;
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .st svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; }
+  .st.cam {
+    grid-column: span 4;
+    flex-direction: row;
+    justify-content: center;
+    padding: 9px 12px;
+    background: rgba(6, 182, 212, 0.12);
+    border-color: rgba(6, 182, 212, 0.35);
+    color: #67e8f9;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .st.pri {
+    background: rgba(59, 130, 246, 0.16);
+    border-color: rgba(59, 130, 246, 0.35);
+    color: #93c5fd;
+  }
+
+  /* Slim filter row */
+  .m-filters {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .m-pills { display: flex; gap: 4px; overflow: hidden; }
+  .mp {
+    font-size: 10.5px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    color: #7c8da4;
+    background: transparent;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .mp.active {
+    background: #172334;
+    border-color: #26364c;
+    color: #e2e8f0;
+    font-weight: 600;
+  }
+  .m-clean {
+    font-size: 10px;
+    color: #7c8da4;
+    padding: 4px 7px;
+    border-radius: 7px;
+    border: 1px solid #1e2938;
+    background: transparent;
+    white-space: nowrap;
+  }
+
+  /* Photo Card */
+  .pcard {
+    background: #131b26;
+    border: 1px solid #1d2735;
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .pimg {
+    height: 128px;
+    background: linear-gradient(135deg, #1d3557, #0f766e);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: rgba(255,255,255,0.85);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .pbadge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: rgba(11, 15, 20, 0.78);
+    color: #34d399;
+    font-size: 9.5px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+  .pmeta {
+    padding: 9px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ptitle { font-size: 12px; font-weight: 600; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .psub { font-size: 10px; color: #64748b; }
+  .pacts { display: flex; gap: 4px; flex-shrink: 0; }
+  .pact {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: #0d131b;
+    border: 1px solid #1e2938;
+    color: #8b9bb0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .pact svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+  /* Compact Message Card */
+  .mcard {
+    background: #131b26;
+    border: 1px solid #1d2735;
+    border-radius: 13px;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .mcard-top { display: flex; align-items: center; gap: 9px; }
+  .m-ico {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: rgba(59, 130, 246, 0.14);
+    color: #60a5fa;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .m-ico.url { background: rgba(16, 185, 129, 0.14); color: #34d399; }
+  .m-ico svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; }
+  .mcard-txt { font-size: 12px; color: #cbd5e1; line-height: 1.35; background: #0d131b; padding: 7px 9px; border-radius: 8px; }
+  .mcard-foot { display: flex; justify-content: flex-end; gap: 6px; }
+  .mpill {
+    font-size: 10.5px;
+    color: #93a3b8;
+    background: #0d131b;
+    border: 1px solid #1e2938;
+    padding: 4px 8px;
+    border-radius: 7px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* Chat View */
+  .c-strip {
+    display: flex;
+    gap: 6px;
+    overflow: hidden;
+  }
+  .cc {
+    font-size: 11px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: #131b26;
+    border: 1px solid #1d2735;
+    color: #93a3b8;
+    white-space: nowrap;
+  }
+  .cc.active { background: #19314d; border-color: #2f5580; color: #f1f5f9; font-weight: 600; }
+  .c-list { flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .bub {
+    max-width: 82%;
+    padding: 8px 11px;
+    border-radius: 13px;
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .bub.in { align-self: flex-start; background: #141c27; border: 1px solid #1f2a38; color: #e2e8f0; border-bottom-left-radius: 4px; }
+  .bub.out { align-self: flex-end; background: #183252; border: 1px solid #264974; color: #f1f5f9; border-bottom-right-radius: 4px; }
+  .bub-t { font-size: 9.5px; color: #6c7d93; margin-top: 3px; text-align: right; }
+  .c-comp {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    background: #0f151d;
+    border: 1px solid #1f2a38;
+    border-radius: 999px;
+    padding: 5px 6px 5px 12px;
+  }
+  .c-comp span { flex: 1; font-size: 11.5px; color: #64748b; }
+  .c-send {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: #3b82f6;
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .c-send svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2.2; }
+
+  /* Devices View */
+  .dcard {
+    background: #131b26;
+    border: 1px solid #1d2735;
+    border-radius: 13px;
+    padding: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .d-av {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #182538;
+    color: #60a5fa;
+    font-size: 11px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  /* Bottom Navigation */
+  .bnav {
+    background: #0f151d;
+    border-top: 1px solid #1b2430;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding: 8px 6px 10px;
+  }
+  .bi {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    font-size: 10.5px;
+    color: #64748b;
+    cursor: pointer;
+    border: none;
+    background: transparent;
+  }
+  .bi svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.9; }
+  .bi.active { color: #60a5fa; font-weight: 600; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="caption">
+    <strong>Propuesta móvil — RocaBuzon Android</strong> · pulsa <strong>Buzón / Chat / Equipos</strong> abajo
+  </div>
+
+  <div class="phone">
+    <div class="notch"><div class="pill-cam"></div></div>
+
+    <div class="m-header">
+      <div class="m-brand">
+        <img src="E:/anti/RocaBuzon/assets/rocabuzon_icon.png" alt="RocaBuzon" />
+        <div>
+          <div class="m-title">RocaBuzon</div>
+          <div class="m-sub"><span class="dot"></span>Wi-Fi + VPN · E2EE</div>
+        </div>
+      </div>
+      <div class="m-acts">
+        <button class="m-ibtn" title="Sincronizar">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
+        <button class="m-ibtn" title="Ajustes">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- BUZÓN -->
+    <div id="tabInbox" class="m-body">
+      <div class="send-grid">
+        <div class="st pri">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          Archivo
+        </div>
+        <div class="st">
+          <svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          Carpeta
+        </div>
+        <div class="st">
+          <svg viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          Texto
+        </div>
+        <div class="st">
+          <svg viewBox="0 0 24 24"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+          Pegar
+        </div>
+        <div class="st cam">
+          <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+          Foto rápida (varias seguidas)
+        </div>
+      </div>
+
+      <div class="m-filters">
+        <div class="m-pills">
+          <span class="mp active">Todos</span>
+          <span class="mp">Cola</span>
+          <span class="mp">Recib.</span>
+        </div>
+        <span class="m-clean">Limpiar</span>
+      </div>
+
+      <div class="pcard">
+        <div class="pimg">
+          <span>Foto_201145.jpg</span>
+          <span class="pbadge">Recibido</span>
+        </div>
+        <div class="pmeta">
+          <div style="min-width:0;">
+            <div class="ptitle">Foto_201145.jpg</div>
+            <div class="psub">MI-PC · 2.0 MB · hace 5 min</div>
+          </div>
+          <div class="pacts">
+            <div class="pact"><svg viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></div>
+            <div class="pact"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/></svg></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mcard">
+        <div class="mcard-top">
+          <div class="m-ico url"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></div>
+          <div style="min-width:0;flex:1;">
+            <div class="ptitle">Enlace de MI-PC</div>
+            <div class="psub">hace 14 min · Recibido</div>
+          </div>
+        </div>
+        <div class="mcard-txt">https://github.com/RocamanMC/RocaBuzon</div>
+        <div class="mcard-foot">
+          <span class="mpill" style="color:#34d399;">Copiar</span>
+          <span class="mpill" style="color:#60a5fa;">Abrir</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- CHAT -->
+    <div id="tabChat" class="m-body hidden">
+      <div class="c-strip">
+        <span class="cc">General</span>
+        <span class="cc active">● MI-PC</span>
+        <span class="cc">Familia</span>
+      </div>
+      <div class="c-list">
+        <div class="bub in">Te dejé los planos actualizados<div class="bub-t">hace 9 min</div></div>
+        <div class="bub out">Perfecto, ya los tengo aquí<div class="bub-t">hace 6 min · Entregado</div></div>
+        <div class="bub out" style="padding:5px;">
+          <div class="pimg" style="height:104px;border-radius:9px;">Foto_201145.jpg</div>
+          <div class="bub-t" style="padding:2px 4px;">2.0 MB · hace 5 min</div>
+        </div>
+      </div>
+      <div class="c-comp">
+        <span>Escribe un mensaje...</span>
+        <div class="c-send"><svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></div>
+      </div>
+    </div>
+
+    <!-- EQUIPOS -->
+    <div id="tabDevices" class="m-body hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:10.5px;color:#5d6d82;font-weight:700;letter-spacing:.05em;">GUARDADOS</span>
+        <span style="font-size:11px;color:#60a5fa;background:#162436;padding:4px 9px;border-radius:8px;font-weight:600;">+ Añadir</span>
+      </div>
+      <div class="dcard">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="d-av">PC</div>
+          <div>
+            <div class="ptitle" style="display:flex;align-items:center;gap:5px;"><span class="dot"></span>MI-PC</div>
+            <div class="psub">192.168.1.100 · VPN 100.64.0.10</div>
+          </div>
+        </div>
+      </div>
+      <div class="dcard">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="d-av" style="color:#93a3b8;">LP</div>
+          <div>
+            <div class="ptitle" style="display:flex;align-items:center;gap:5px;"><span class="dot off"></span>Portátil Hermana</div>
+            <div class="psub">VPN 100.64.0.22</div>
+          </div>
+        </div>
+      </div>
+      <span style="font-size:10.5px;color:#5d6d82;font-weight:700;letter-spacing:.05em;margin-top:6px;">GRUPOS</span>
+      <div class="dcard">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="d-av" style="background:#262116;color:#fbbf24;">FA</div>
+          <div>
+            <div class="ptitle">Familia</div>
+            <div class="psub">2 equipos · entrega independiente</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <nav class="bnav">
+      <button id="nb0" class="bi active" onclick="setTab(0)">
+        <svg viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+        Buzón
+      </button>
+      <button id="nb1" class="bi" onclick="setTab(1)">
+        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        Chat
+      </button>
+      <button id="nb2" class="bi" onclick="setTab(2)">
+        <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        Equipos
+      </button>
+    </nav>
+  </div>
+</div>
+
+<script>
+function setTab(i) {
+  ['tabInbox','tabChat','tabDevices'].forEach((id, idx) => {
+    document.getElementById(id).classList.toggle('hidden', idx !== i);
+  });
+  ['nb0','nb1','nb2'].forEach((id, idx) => {
+    document.getElementById(id).classList.toggle('active', idx === i);
+  });
+}
+</script>
+</body>
+</html>

@@ -340,80 +340,104 @@ fun RocaBuzonScreen(
                         }
                     }
                 }
-                // Action grid (estilo LocalSend: Archivo / Carpeta / Texto / Pegar / Foto)
+                // Compact 4-column send bar + full-width camera button (sin emojis, máxima área libre)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SendActionTile(
+                        CompactSendTile(
                             icon = Icons.Default.InsertDriveFile,
                             label = "Archivo",
-                            accent = AccentBlue,
-                            highlighted = true,
+                            tint = Color(0xFF93C5FD),
+                            bg = Color(0xFF15253A),
+                            border = Color(0xFF284870),
                             modifier = Modifier.weight(1f),
                             onClick = onPickFiles
                         )
-                        SendActionTile(
+                        CompactSendTile(
                             icon = Icons.Default.Folder,
                             label = "Carpeta",
-                            accent = AccentAmber,
-                            highlighted = false,
+                            tint = Color(0xFFCBD5E1),
+                            bg = BgCard,
+                            border = BorderCol,
                             modifier = Modifier.weight(1f),
                             onClick = onPickFolder
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SendActionTile(
+                        CompactSendTile(
                             icon = Icons.Default.TextFields,
                             label = "Texto",
-                            accent = AccentEmerald,
-                            highlighted = false,
+                            tint = Color(0xFFCBD5E1),
+                            bg = BgCard,
+                            border = BorderCol,
                             modifier = Modifier.weight(1f),
                             onClick = { showMsgDialog = true }
                         )
-                        SendActionTile(
+                        CompactSendTile(
                             icon = Icons.Default.ContentPaste,
                             label = "Pegar",
-                            accent = Color(0xFFA78BFA),
-                            highlighted = false,
+                            tint = Color(0xFFCBD5E1),
+                            bg = BgCard,
+                            border = BorderCol,
                             modifier = Modifier.weight(1f),
                             onClick = onPasteClipboard
                         )
                     }
-                    SendActionTile(
-                        icon = Icons.Default.PhotoCamera,
-                        label = "Foto (cámara)",
-                        accent = Color(0xFF06B6D4),
-                        highlighted = false,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = onTakePhoto
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(Color(0xFF0E262E))
+                            .border(1.dp, Color(0xFF164E63), RoundedCornerShape(11.dp))
+                            .clickable { onTakePhoto() },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            Icons.Default.PhotoCamera,
+                            contentDescription = "Foto rápida",
+                            tint = Color(0xFF67E8F9),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            "Foto rápida (varias seguidas)",
+                            color = Color(0xFF67E8F9),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
 
-                // Active target chip
+                // Active target chip (con icono vectorial, sin emoji)
                 if (selectedContact != null) {
                     Row(
                         modifier = Modifier
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = 14.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF1E2B42))
-                            .border(1.dp, AccentBlue, RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .background(Color(0xFF162436))
+                            .border(1.dp, Color(0xFF284870), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            presetIconVector(selectedContact.icon),
+                            contentDescription = null,
+                            tint = Color(0xFF93C5FD),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            "Destino: ${iconGlyph(selectedContact.icon)} ${selectedContact.name}",
+                            selectedContact.name,
                             color = TextPrimary,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
                         )
                         Spacer(Modifier.width(8.dp))
                         Icon(
@@ -463,8 +487,8 @@ fun RocaBuzonScreen(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(Color(0xFF2A1B22))
-                                .border(1.dp, Color(0xFF522938), RoundedCornerShape(20.dp))
+                                .background(BgInput)
+                                .border(1.dp, BorderCol, RoundedCornerShape(20.dp))
                                 .clickable { onClearHistory() }
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -472,13 +496,13 @@ fun RocaBuzonScreen(
                             Icon(
                                 Icons.Default.DeleteSweep,
                                 contentDescription = "Limpiar historial",
-                                tint = AccentRose,
+                                tint = TextSecondary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
                                 "Limpiar",
-                                color = AccentRose,
+                                color = TextSecondary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -2592,6 +2616,31 @@ private fun ChatTargetChip(
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+private fun CompactSendTile(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    bg: Color,
+    border: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(vertical = 10.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(19.dp))
+        Text(label, color = tint, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
 }
 

@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RocaBuzon — Propuesta de Rediseño</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    color: var(--foreground, #e8edf5);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    width: 100%;
+    padding: 4px 0 8px;
+  }
+  .meta-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: var(--muted-foreground, #8b9bb0);
+  }
+  .meta-bar strong { color: var(--foreground, #e8edf5); font-weight: 600; }
+  .pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    background: rgba(16, 185, 129, 0.12);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.25);
+    font-weight: 500;
+  }
+  .chip.blue {
+    background: rgba(59, 130, 246, 0.12);
+    color: #60a5fa;
+    border-color: rgba(59, 130, 246, 0.25);
+  }
+
+  /* App Window Frame */
+  .window {
+    display: flex;
+    width: 100%;
+    min-height: 468px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #0b0f14;
+    border: 1px solid #222e3d;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  }
+
+  /* Slim Sidebar */
+  .sidebar {
+    width: 205px;
+    flex-shrink: 0;
+    background: #0f151d;
+    border-right: 1px solid #1b2430;
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 4px;
+  }
+  .brand-left { display: flex; align-items: center; gap: 8px; }
+  .brand img {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: block;
+  }
+  .brand-name { font-size: 13.5px; font-weight: 700; color: #eef2f7; letter-spacing: -0.01em; }
+  .brand-sub { font-size: 10px; color: #34d399; display: flex; align-items: center; gap: 4px; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: #10b981; display: inline-block; flex-shrink: 0; }
+  .dot.off { background: #475569; }
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+    border: 1px solid #1f2a38;
+    background: #141c27;
+    color: #93a3b8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .icon-btn:hover { background: #1c2635; color: #eef2f7; }
+
+  .me-pill {
+    padding: 7px 9px;
+    border-radius: 9px;
+    background: #141c27;
+    border: 1px solid #1d2735;
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .me-top { display: flex; align-items: center; justify-content: space-between; font-weight: 600; color: #e2e8f0; }
+  .me-ip { color: #6c7d93; font-size: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: #5b6b80;
+    text-transform: uppercase;
+  }
+  .sec-add {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: #172130;
+    color: #60a5fa;
+    border: 1px solid #233247;
+    font-size: 13px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .nav-list { display: flex; flex-direction: column; gap: 3px; }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-size: 12px;
+    color: #9aaaba;
+    border: 1px solid transparent;
+    transition: background 0.12s;
+  }
+  .nav-item:hover { background: #141c27; color: #e2e8f0; }
+  .nav-item.active {
+    background: rgba(59, 130, 246, 0.13);
+    border-color: rgba(59, 130, 246, 0.28);
+    color: #f1f5f9;
+    font-weight: 600;
+  }
+  .nav-left { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .nav-sub { font-size: 9.5px; color: #5b6b80; font-family: ui-monospace, Menlo, monospace; }
+  .badge-num {
+    font-size: 10px;
+    color: #6c7d93;
+    background: #182230;
+    padding: 1px 6px;
+    border-radius: 999px;
+  }
+
+  /* Main Area */
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: #0b0f14;
+  }
+
+  /* Single crisp top header (52px!) */
+  .topbar {
+    height: 52px;
+    padding: 0 14px;
+    border-bottom: 1px solid #1b2430;
+    background: #0d1219;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .title-block { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+  .title-top { display: flex; align-items: center; gap: 7px; }
+  .title-name { font-size: 13.5px; font-weight: 700; color: #eef2f7; white-space: nowrap; }
+  .title-ip {
+    font-size: 9.5px;
+    color: #6c7d93;
+    font-family: ui-monospace, Menlo, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .seg {
+    display: flex;
+    background: #131b26;
+    border: 1px solid #1f2a38;
+    border-radius: 8px;
+    padding: 2px;
+    flex-shrink: 0;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    color: #7c8da4;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .seg button.active {
+    background: #1f334f;
+    color: #f1f5f9;
+  }
+
+  .top-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .btn-primary {
+    border: none;
+    background: #3b82f6;
+    color: #fff;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-primary:hover { background: #2563eb; }
+  .btn-ghost {
+    border: 1px solid #1f2a38;
+    background: #141c27;
+    color: #93a3b8;
+    font-size: 11.5px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn-ghost:hover { color: #eef2f7; background: #1c2635; }
+
+  /* Slim Filter Strip (38px!) */
+  .filterbar {
+    padding: 7px 14px;
+    border-bottom: 1px solid #17202b;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .tabs { display: flex; gap: 4px; align-items: center; }
+  .ftab {
+    font-size: 11px;
+    color: #7c8da4;
+    padding: 3px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .ftab.active {
+    background: rgba(59, 130, 246, 0.14);
+    color: #93c5fd;
+    font-weight: 600;
+  }
+  .filter-right { display: flex; align-items: center; gap: 6px; }
+  .search {
+    width: 140px;
+    padding: 4px 8px;
+    border-radius: 7px;
+    border: 1px solid #1d2735;
+    background: #111822;
+    color: #e2e8f0;
+    font-size: 11px;
+    outline: none;
+  }
+  .clean-btn {
+    border: 1px solid #263140;
+    background: transparent;
+    color: #7c8da4;
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .clean-btn:hover { color: #f87171; border-color: rgba(248, 113, 113, 0.35); }
+
+  /* Content */
+  .content {
+    flex: 1;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  /* Quick send row (ultra slim) */
+  .quick-bar {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 2px;
+  }
+  .qbtn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 6px 8px;
+    border-radius: 8px;
+    background: #111822;
+    border: 1px dashed #243244;
+    color: #93a3b8;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .qbtn:hover { border-color: #3b82f6; color: #e2e8f0; background: #151e2b; }
+
+  /* Cards */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .card {
+    background: #121a24;
+    border: 1px solid #1d2735;
+    border-radius: 11px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .thumb {
+    height: 86px;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: rgba(255,255,255,0.85);
+  }
+  .thumb.p1 { background: linear-gradient(135deg, #1e3a5f, #0f766e); }
+  .thumb.p2 { background: linear-gradient(135deg, #312e81, #1d4ed8); }
+  .thumb.p3 { background: linear-gradient(135deg, #1e293b, #334155); }
+  .thumb .status-pill {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    font-size: 9.5px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: rgba(11, 15, 20, 0.78);
+    color: #34d399;
+    font-weight: 600;
+  }
+  .card-body {
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .card-title { font-size: 11.5px; font-weight: 600; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-meta { font-size: 10px; color: #64748b; }
+  .card-acts { display: flex; gap: 3px; flex-shrink: 0; }
+  .mini-act {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: #0d131b;
+    border: 1px solid #1e2938;
+    color: #7c8da4;
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .mini-act:hover { color: #eef2f7; background: #1a2433; }
+
+  /* Message Row */
+  .msg-row {
+    background: #121a24;
+    border: 1px solid #1d2735;
+    border-radius: 10px;
+    padding: 8px 11px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .msg-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .tag-ico {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: rgba(59, 130, 246, 0.14);
+    color: #60a5fa;
+    font-size: 10px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .tag-ico.url { background: rgba(16, 185, 129, 0.14); color: #34d399; }
+
+  /* Chat View */
+  .chat-box { display: none; flex: 1; flex-direction: column; justify-content: space-between; }
+  .chat-msgs { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+  .bubble {
+    max-width: 74%;
+    padding: 8px 11px;
+    border-radius: 12px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .bubble.in {
+    align-self: flex-start;
+    background: #151e2b;
+    border: 1px solid #202c3c;
+    color: #e2e8f0;
+    border-bottom-left-radius: 4px;
+  }
+  .bubble.out {
+    align-self: flex-end;
+    background: #193458;
+    border: 1px solid #284c7c;
+    color: #f1f5f9;
+    border-bottom-right-radius: 4px;
+  }
+  .bubble-meta { font-size: 9.5px; color: #6c7d93; margin-top: 3px; text-align: right; }
+  .composer {
+    padding: 9px 12px;
+    border-top: 1px solid #1b2430;
+    background: #0d1219;
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .composer input {
+    flex: 1;
+    padding: 7px 12px;
+    border-radius: 999px;
+    border: 1px solid #222e3d;
+    background: #131b26;
+    color: #e2e8f0;
+    font-size: 12px;
+    outline: none;
+  }
+
+  /* Footer */
+  .footer {
+    height: 26px;
+    padding: 0 14px;
+    border-top: 1px solid #17202b;
+    background: #0d1219;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    color: #5b6b80;
+  }
+
+  .hidden { display: none !important; }
+  .flex-col { display: flex !important; }
+
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .sum-card {
+    background: var(--card, #121a24);
+    border: 1px solid var(--border, #1f2a38);
+    border-radius: 10px;
+    padding: 9px 11px;
+  }
+  .sum-card .k { font-size: 10.5px; color: var(--muted-foreground, #7c8da4); }
+  .sum-card .v { font-size: 13px; font-weight: 700; color: var(--foreground, #eef2f7); margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="meta-bar">
+    <div><strong>Propuesta de rediseño — RocaBuzon Windows</strong> · pulsa <strong>Buzón / Chat</strong> para probarlo</div>
+    <div class="pill-row">
+      <span class="chip">Cabecera 52 px (antes ~210 px)</span>
+      <span class="chip blue">Fotos en cuadrícula 2×</span>
+    </div>
+  </div>
+
+  <div class="window">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-left">
+          <img src="E:/anti/RocaBuzon/assets/rocabuzon_icon.png" alt="RocaBuzon" />
+          <div>
+            <div class="brand-name">RocaBuzon</div>
+            <div class="brand-sub"><span class="dot"></span>Wi-Fi + VPN</div>
+          </div>
+        </div>
+        <button class="icon-btn" title="Ajustes">⚙</button>
+      </div>
+
+      <div class="me-pill">
+        <div class="me-top"><span>MI-PC</span><span style="color:#60a5fa;font-size:10px;">Tú</span></div>
+        <div class="me-ip">192.168.1.100 · 100.64.0.10</div>
+      </div>
+
+      <div>
+        <div class="sec-head" style="margin-bottom:5px;">
+          <span>Equipos</span>
+          <button class="sec-add" title="Añadir">+</button>
+        </div>
+        <div class="nav-list">
+          <div class="nav-item">
+            <div class="nav-left"><span>Todos</span></div>
+            <span class="badge-num">6</span>
+          </div>
+          <div class="nav-item active">
+            <div class="nav-left">
+              <span class="dot"></span>
+              <div>
+                <div style="line-height:1.1;">RocaMovil</div>
+                <div class="nav-sub">192.168.1.105</div>
+              </div>
+            </div>
+            <span class="badge-num">4</span>
+          </div>
+          <div class="nav-item">
+            <div class="nav-left">
+              <span class="dot off"></span>
+              <div>
+                <div style="line-height:1.1;">PC Hermana</div>
+                <div class="nav-sub">100.64.0.22</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-head" style="margin-bottom:5px;">
+          <span>Grupos</span>
+          <button class="sec-add" title="Nuevo grupo">+</button>
+        </div>
+        <div class="nav-list">
+          <div class="nav-item">
+            <div class="nav-left"><span>Familia</span></div>
+            <span class="badge-num">2</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main -->
+    <section class="main">
+      <!-- Single clean topbar -->
+      <header class="topbar">
+        <div class="title-block">
+          <div class="title-top">
+            <span class="dot"></span>
+            <span class="title-name">RocaMovil</span>
+          </div>
+          <span class="title-ip">192.168.1.105 · VPN 100.64.0.15</span>
+        </div>
+
+        <div class="seg">
+          <button id="btnInbox" class="active" onclick="setView('inbox')">Buzón</button>
+          <button id="btnChat" onclick="setView('chat')">Chat</button>
+        </div>
+
+        <div class="top-actions">
+          <button class="btn-primary">+ Enviar</button>
+          <button class="btn-ghost" title="Sincronizar">↻</button>
+          <button class="btn-ghost" title="Abrir Descargas">Descargas</button>
+        </div>
+      </header>
+
+      <!-- Inbox View -->
+      <div id="viewInbox" style="display:flex;flex-direction:column;flex:1;">
+        <div class="filterbar">
+          <div class="tabs">
+            <span class="ftab active">Todos</span>
+            <span class="ftab">En cola</span>
+            <span class="ftab">Entregados</span>
+            <span class="ftab">Recibidos</span>
+          </div>
+          <div class="filter-right">
+            <input class="search" type="text" placeholder="Buscar..." />
+            <button class="clean-btn">Limpiar</button>
+          </div>
+        </div>
+
+        <div class="content">
+          <div class="quick-bar">
+            <button class="qbtn">Archivo</button>
+            <button class="qbtn">Carpeta (.zip)</button>
+            <button class="qbtn">Texto / Enlace</button>
+            <button class="qbtn">Pegar</button>
+          </div>
+
+          <div class="grid">
+            <div class="card">
+              <div class="thumb p1">
+                <span>Foto_201145.jpg</span>
+                <span class="status-pill">Recibido</span>
+              </div>
+              <div class="card-body">
+                <div style="min-width:0;">
+                  <div class="card-title">Foto_201145.jpg</div>
+                  <div class="card-meta">2.0 MB · hace 5 min</div>
+                </div>
+                <div class="card-acts">
+                  <button class="mini-act" title="Ampliar">⤢</button>
+                  <button class="mini-act" title="Abrir">↗</button>
+                  <button class="mini-act" title="Borrar">×</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="thumb p2">
+                <span>Foto_201050.jpg</span>
+                <span class="status-pill">Recibido</span>
+              </div>
+              <div class="card-body">
+                <div style="min-width:0;">
+                  <div class="card-title">Foto_201050.jpg</div>
+                  <div class="card-meta">2.8 MB · hace 12 min</div>
+                </div>
+                <div class="card-acts">
+                  <button class="mini-act" title="Ampliar">⤢</button>
+                  <button class="mini-act" title="Abrir">↗</button>
+                  <button class="mini-act" title="Borrar">×</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="msg-row">
+            <div class="msg-left">
+              <div class="tag-ico url">URL</div>
+              <div style="min-width:0;">
+                <div class="card-title">https://github.com/RocamanMC/RocaBuzon</div>
+                <div class="card-meta">De RocaMovil · hace 18 min · Recibido</div>
+              </div>
+            </div>
+            <div class="card-acts">
+              <button class="mini-act" title="Copiar">⧉</button>
+              <button class="mini-act" title="Abrir enlace">↗</button>
+              <button class="mini-act" title="Borrar">×</button>
+            </div>
+          </div>
+
+          <div class="msg-row">
+            <div class="msg-left">
+              <div class="tag-ico">TXT</div>
+              <div style="min-width:0;">
+                <div class="card-title">Acuérdate de pasar los planos del proyecto antes de las 8</div>
+                <div class="card-meta">De RocaMovil · hace 1 h · Recibido</div>
+              </div>
+            </div>
+            <div class="card-acts">
+              <button class="mini-act" title="Copiar">⧉</button>
+              <button class="mini-act" title="Borrar">×</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Chat View -->
+      <div id="viewChat" class="chat-box">
+        <div class="chat-msgs">
+          <div class="bubble in">
+            Te mando las fotos desde el móvil
+            <div class="bubble-meta">hace 6 min</div>
+          </div>
+          <div class="bubble in" style="padding:5px;">
+            <div class="thumb p1" style="width:190px;height:86px;border-radius:8px;">Foto_201145.jpg</div>
+            <div class="bubble-meta" style="padding:3px 4px 1px;">2.0 MB · hace 5 min</div>
+          </div>
+          <div class="bubble out">
+            Perfecto, me llegó al instante
+            <div class="bubble-meta">hace 4 min · Entregado ✓</div>
+          </div>
+          <div class="bubble out">
+            Ahora te subo el zip actualizado
+            <div class="bubble-meta">ahora mismo · En cola</div>
+          </div>
+        </div>
+        <div class="composer">
+          <button class="btn-ghost" title="Adjuntar">Archivo</button>
+          <input type="text" placeholder="Escribe un mensaje para RocaMovil..." />
+          <button class="btn-primary">Enviar</button>
+        </div>
+      </div>
+
+      <footer class="footer">
+        <span><span class="dot" style="margin-right:5px;"></span>Listo · E2EE activo</span>
+        <span>0 pendientes · modo reposo</span>
+      </footer>
+    </section>
+  </div>
+
+  <div class="summary-grid">
+    <div class="sum-card">
+      <div class="k">Espacio libre para contenido</div>
+      <div class="v">~82% (antes ~52%)</div>
+    </div>
+    <div class="sum-card">
+      <div class="k">Acciones por tarjeta</div>
+      <div class="v">Iconos limpios, sin ruido</div>
+    </div>
+    <div class="sum-card">
+      <div class="k">Fotos recibidas</div>
+      <div class="v">Cuadrícula 2 columnas</div>
+    </div>
+  </div>
+</div>
+
+<script>
+function setView(mode) {
+  const inbox = document.getElementById('viewInbox');
+  const chat = document.getElementById('viewChat');
+  const bIn = document.getElementById('btnInbox');
+  const bCh = document.getElementById('btnChat');
+  if (mode === 'chat') {
+    inbox.classList.add('hidden');
+    chat.classList.add('flex-col');
+    bIn.classList.remove('active');
+    bCh.classList.add('active');
+  } else {
+    inbox.classList.remove('hidden');
+    chat.classList.remove('flex-col');
+    bCh.classList.remove('active');
+    bIn.classList.add('active');
+  }
+}
+</script>
+</body>
+</html>
