@@ -13,23 +13,23 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-// Palette
-const BG_MAIN: u32 = 0x0d1117;
-const BG_SIDEBAR: u32 = 0x131922;
-const BG_CARD: u32 = 0x19212e;
-const BG_CARD_HOVER: u32 = 0x202a3a;
-const BG_INPUT: u32 = 0x0f151e;
-const BG_MODAL: u32 = 0x161d28;
-const BORDER: u32 = 0x273245;
+// Palette (soft obsidian craft)
+const BG_MAIN: u32 = 0x0b0f14;
+const BG_SIDEBAR: u32 = 0x0f151d;
+const BG_CARD: u32 = 0x121a24;
+const BG_CARD_HOVER: u32 = 0x192331;
+const BG_INPUT: u32 = 0x0d131b;
+const BG_MODAL: u32 = 0x121a24;
+const BORDER: u32 = 0x1d2735;
 const BORDER_FOCUS: u32 = 0x3b82f6;
-const TEXT_PRIMARY: u32 = 0xe6edf3;
-const TEXT_SECONDARY: u32 = 0x9aa6b8;
-const TEXT_MUTED: u32 = 0x64748b;
+const TEXT_PRIMARY: u32 = 0xe8edf5;
+const TEXT_SECONDARY: u32 = 0x93a3b8;
+const TEXT_MUTED: u32 = 0x5d6d82;
 const ACCENT_BLUE: u32 = 0x3b82f6;
 const ACCENT_BLUE_HOVER: u32 = 0x2563eb;
 const ACCENT_EMERALD: u32 = 0x10b981;
 const ACCENT_AMBER: u32 = 0xf59e0b;
-const ACCENT_ROSE: u32 = 0xf43f5e;
+const ACCENT_ROSE: u32 = 0xe55b73;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveField {
@@ -1192,7 +1192,23 @@ impl RocaBuzonApp {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(div().text_sm().child("🗂"))
+                                    .child(
+                                        div()
+                                            .w(px(26.0))
+                                            .h(px(26.0))
+                                            .rounded_md()
+                                            .bg(rgb(0x182538))
+                                            .border_1()
+                                            .border_color(rgb(BORDER))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .flex_shrink_0()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(0x60a5fa))
+                                            .child("≡"),
+                                    )
                                     .child(
                                         div()
                                             .text_sm()
@@ -1242,15 +1258,20 @@ impl RocaBuzonApp {
                                     .overflow_hidden()
                                     .child(
                                         div()
-                                            .w(px(30.0))
-                                            .h(px(30.0))
-                                            .rounded_full()
-                                            .bg(rgb(0x232f44))
+                                            .w(px(28.0))
+                                            .h(px(28.0))
+                                            .rounded_md()
+                                            .bg(rgb(0x182538))
+                                            .border_1()
+                                            .border_color(rgb(BORDER))
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_sm()
-                                            .child(icon_glyph(&c.icon)),
+                                            .flex_shrink_0()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(if online { ACCENT_EMERALD } else { 0x60a5fa }))
+                                            .child(device_badge_code(&c.icon)),
                                     )
                                     .child(
                                         div()
@@ -1939,19 +1960,23 @@ impl RocaBuzonApp {
                                         .px_2p5()
                                         .py_1()
                                         .rounded_md()
-                                        .bg(rgb(0x2a1b22))
+                                        .bg(rgb(BG_INPUT))
                                         .border_1()
-                                        .border_color(rgb(0x522938))
+                                        .border_color(rgb(BORDER))
                                         .text_xs()
-                                        .text_color(rgb(ACCENT_ROSE))
+                                        .text_color(rgb(TEXT_SECONDARY))
                                         .cursor_pointer()
                                         .whitespace_nowrap()
-                                        .hover(|s| s.bg(rgb(0x3f202d)))
+                                        .hover(|s| {
+                                            s.bg(rgb(0x2a1b22))
+                                                .border_color(rgb(0x522938))
+                                                .text_color(rgb(ACCENT_ROSE))
+                                        })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             let _ = this.core.clear_history();
                                             this.refresh(cx);
                                         }))
-                                        .child("Limpiar historial"),
+                                        .child("Limpiar"),
                                 )
                             })
                             .child(
@@ -4080,6 +4105,36 @@ impl Render for RocaBuzonApp {
             .child(self.render_sidebar(cx))
             .child(self.render_main(cx))
             .child(self.render_modal(cx))
+    }
+}
+
+fn device_badge_code(icon_key: &str) -> &'static str {
+    match icon_key {
+        "pc" => "PC",
+        "laptop" => "LP",
+        "phone" => "MV",
+        "tablet" => "TB",
+        "server" => "SV",
+        "sister" | "person" => "PE",
+        "family" => "FA",
+        "home" => "HM",
+        "work" => "TR",
+        "gaming" => "GM",
+        "tv" => "TV",
+        "star" => "★",
+        "heart" => "♥",
+        "box" => "BZ",
+        "rocket" => "RK",
+        "cloud" => "CL",
+        "music" => "MU",
+        "camera" => "CM",
+        "cat" => "CT",
+        "dog" => "DG",
+        "coffee" => "CF",
+        "zap" => "ZP",
+        "shield" => "SH",
+        "folder" => "FL",
+        _ => "EQ",
     }
 }
 
