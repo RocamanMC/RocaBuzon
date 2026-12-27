@@ -456,55 +456,56 @@ fun RocaBuzonScreen(
                     snapshot.items.count { it.status == ItemStatus.Delivered || it.status == ItemStatus.Received }
                 }
 
-                // Filter chips + Clear history
+                // Filter chips + fixed Clear history icon (never clipped!)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    StatusFilter.entries.forEach { f ->
-                        val active = statusFilter == f
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(if (active) Color(0xFF1E3A5F) else BgCard)
-                                .border(1.dp, if (active) AccentBlue else BorderCol, RoundedCornerShape(20.dp))
-                                .clickable { statusFilter = f }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                f.label,
-                                color = if (active) TextPrimary else TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                            )
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusFilter.entries.forEach { f ->
+                            val active = statusFilter == f
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (active) Color(0xFF172840) else Color.Transparent)
+                                    .border(1.dp, if (active) Color(0xFF2F5580) else BorderCol, RoundedCornerShape(20.dp))
+                                    .clickable { statusFilter = f }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    f.label,
+                                    color = if (active) TextPrimary else TextSecondary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                     if (historyCount > 0) {
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(BgInput)
-                                .border(1.dp, BorderCol, RoundedCornerShape(20.dp))
-                                .clickable { onClearHistory() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(BgCard)
+                                .border(1.dp, BorderCol, RoundedCornerShape(9.dp))
+                                .clickable { onClearHistory() },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Default.DeleteSweep,
                                 contentDescription = "Limpiar historial",
                                 tint = TextSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                "Limpiar",
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -1051,6 +1052,7 @@ fun RocaBuzonScreen(
         )
     }
 
+        // Full-screen clean Settings sheet (replaces cramped AlertDialog)
     if (showSettingsDialog) {
         var name by remember { mutableStateOf(snapshot.config.deviceName) }
         var icon by remember { mutableStateOf(snapshot.config.icon) }
@@ -1065,144 +1067,47 @@ fun RocaBuzonScreen(
         var notificationsEnabled by remember { mutableStateOf(snapshot.config.notificationsEnabled) }
         var downloadSubfolder by remember { mutableStateOf(snapshot.config.downloadSubfolder) }
 
-        AlertDialog(
+        Dialog(
             onDismissRequest = { showSettingsDialog = false },
-            containerColor = BgSidebar,
-            title = { Text("Ajustes de este móvil", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(BgMain)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                // Header
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 460.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .background(BgSidebar)
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        label = { Text("Nombre visible") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = darkFieldColors()
-                    )
-                    OutlinedTextField(
-                        value = vlan,
-                        onValueChange = { vlan = it },
-                        label = { Text("Subred / VLAN (opcional)") },
-                        placeholder = { Text("ej. casa, familia", color = TextMuted) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = darkFieldColors()
-                    )
-                    OutlinedTextField(
-                        value = pin,
-                        onValueChange = { pin = it },
-                        label = { Text("PIN / Contraseña (E2EE)") },
-                        placeholder = { Text("Vacío = red abierta", color = TextMuted) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = darkFieldColors()
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = tcpPort,
-                            onValueChange = { tcpPort = it },
-                            label = { Text("Puerto TCP") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            colors = darkFieldColors()
-                        )
-                        OutlinedTextField(
-                            value = udpPort,
-                            onValueChange = { udpPort = it },
-                            label = { Text("Puerto UDP") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f),
-                            colors = darkFieldColors()
-                        )
-                    }
-                    OutlinedTextField(
-                        value = downloadSubfolder,
-                        onValueChange = { downloadSubfolder = it },
-                        label = { Text("Subcarpeta en Descargas") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = darkFieldColors()
-                    )
-                    Text("Auto-limpieza del historial", color = TextSecondary, fontSize = 12.sp)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(0 to "Nunca", 1 to "1 h", 6 to "6 h", 24 to "24 h", 168 to "7 días").forEach { (h, lbl) ->
-                            val sel = retentionHours == h
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (sel) Color(0xFF1E3A5F) else BgCard)
-                                    .border(1.dp, if (sel) AccentBlue else BorderCol, RoundedCornerShape(8.dp))
-                                    .clickable { retentionHours = h }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 11.sp)
-                            }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(BgCard)
+                                .border(1.dp, BorderCol, RoundedCornerShape(10.dp))
+                                .clickable { showSettingsDialog = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Default.ArrowBack,
+                                contentDescription = "Volver",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
+                        Spacer(Modifier.width(12.dp))
+                        Text("Ajustes", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
-                    Text("Modo de energía (refresco)", color = TextSecondary, fontSize = 12.sp)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(2 to "Tiempo real (2 s)", 5 to "Equilibrado (5 s)", 15 to "Ahorro (15 s)").forEach { (s, lbl) ->
-                            val sel = refreshSecs == s
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (sel) Color(0xFF1E3A5F) else BgCard)
-                                    .border(1.dp, if (sel) AccentBlue else BorderCol, RoundedCornerShape(8.dp))
-                                    .clickable { refreshSecs = s }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                    Text("Modo de recepción", color = TextSecondary, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("auto" to "Aceptar siempre", "contacts_only" to "Solo guardados").forEach { (mode, lbl) ->
-                            val sel = receiveMode == mode
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (sel) Color(0xFF1E3A5F) else BgCard)
-                                    .border(1.dp, if (sel) AccentBlue else BorderCol, RoundedCornerShape(8.dp))
-                                    .clickable { receiveMode = mode }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 11.sp)
-                            }
-                        }
-                    }
-                    IconPicker(selected = icon, onSelect = { icon = it })
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { autoSync = !autoSync }
-                    ) {
-                        Checkbox(checked = autoSync, onCheckedChange = { autoSync = it })
-                        Text("Sincronizar automáticamente", color = TextPrimary, fontSize = 13.sp)
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { notificationsEnabled = !notificationsEnabled }
-                    ) {
-                        Checkbox(checked = notificationsEnabled, onCheckedChange = { notificationsEnabled = it })
-                        Text("Notificaciones en segundo plano", color = TextPrimary, fontSize = 13.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
+                    TextButton(onClick = {
                         onUpdateConfig(
                             snapshot.config.copy(
                                 deviceName = name,
@@ -1220,14 +1125,198 @@ fun RocaBuzonScreen(
                             )
                         )
                         showSettingsDialog = false
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
-                ) { Text("Guardar") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSettingsDialog = false }) { Text("Cancelar", color = TextSecondary) }
+                    }) {
+                        Text("Guardar", color = AccentEmerald, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                }
+                HorizontalDivider(color = BorderCol, thickness = 1.dp)
+
+                // Scrollable grouped sections
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text("IDENTIDAD", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(BgCard)
+                            .border(1.dp, BorderCol, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it },
+                            label = { Text("Nombre visible") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = darkFieldColors()
+                        )
+                        IconPicker(selected = icon, onSelect = { icon = it })
+                    }
+
+                    Text("SEGURIDAD Y RED", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(BgCard)
+                            .border(1.dp, BorderCol, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = vlan,
+                            onValueChange = { vlan = it },
+                            label = { Text("Subred / VLAN (opcional)") },
+                            placeholder = { Text("ej. casa, familia", color = TextMuted) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = darkFieldColors()
+                        )
+                        OutlinedTextField(
+                            value = pin,
+                            onValueChange = { pin = it },
+                            label = { Text("PIN / Contraseña (E2EE)") },
+                            placeholder = { Text("Vacío = red abierta", color = TextMuted) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = darkFieldColors()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = tcpPort,
+                                onValueChange = { tcpPort = it },
+                                label = { Text("Puerto TCP") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                colors = darkFieldColors()
+                            )
+                            OutlinedTextField(
+                                value = udpPort,
+                                onValueChange = { udpPort = it },
+                                label = { Text("Puerto UDP") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                                colors = darkFieldColors()
+                            )
+                        }
+                        OutlinedTextField(
+                            value = downloadSubfolder,
+                            onValueChange = { downloadSubfolder = it },
+                            label = { Text("Subcarpeta en Descargas") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = darkFieldColors()
+                        )
+                    }
+
+                    Text("COMPORTAMIENTO", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(BgCard)
+                            .border(1.dp, BorderCol, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Auto-limpieza del historial", color = TextSecondary, fontSize = 12.sp)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(0 to "Nunca", 1 to "1 h", 6 to "6 h", 24 to "24 h", 168 to "7 días").forEach { (h, lbl) ->
+                                    val sel = retentionHours == h
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (sel) Color(0xFF172840) else BgInput)
+                                            .border(1.dp, if (sel) Color(0xFF2F5580) else BorderCol, RoundedCornerShape(8.dp))
+                                            .clickable { retentionHours = h }
+                                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Modo de energía (refresco)", color = TextSecondary, fontSize = 12.sp)
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(2 to "Tiempo real (2 s)", 5 to "Equilibrado (5 s)", 15 to "Ahorro (15 s)").forEach { (s, lbl) ->
+                                    val sel = refreshSecs == s
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (sel) Color(0xFF172840) else BgInput)
+                                            .border(1.dp, if (sel) Color(0xFF2F5580) else BorderCol, RoundedCornerShape(8.dp))
+                                            .clickable { refreshSecs = s }
+                                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Modo de recepción", color = TextSecondary, fontSize = 12.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("auto" to "Aceptar siempre", "contacts_only" to "Solo guardados").forEach { (mode, lbl) ->
+                                    val sel = receiveMode == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (sel) Color(0xFF172840) else BgInput)
+                                            .border(1.dp, if (sel) Color(0xFF2F5580) else BorderCol, RoundedCornerShape(8.dp))
+                                            .clickable { receiveMode = mode }
+                                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                                    ) {
+                                        Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = BorderCol, thickness = 1.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { autoSync = !autoSync },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Sincronizar automáticamente", color = TextPrimary, fontSize = 13.5.sp)
+                            Switch(
+                                checked = autoSync,
+                                onCheckedChange = { autoSync = it },
+                                colors = SwitchDefaults.colors(checkedTrackColor = AccentEmerald)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { notificationsEnabled = !notificationsEnabled },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Notificaciones en segundo plano", color = TextPrimary, fontSize = 13.5.sp)
+                            Switch(
+                                checked = notificationsEnabled,
+                                onCheckedChange = { notificationsEnabled = it },
+                                colors = SwitchDefaults.colors(checkedTrackColor = AccentEmerald)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
             }
-        )
+        }
     }
 }
 
@@ -1306,46 +1395,31 @@ private fun ItemCard(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (inlineThumb == null) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(iconBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        itemIcon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(19.dp)
+        if (item.kind == ItemKind.Message && !item.messageText.isNullOrBlank()) {
+            // Single clean message text (no duplicated title!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (item.direction == ItemDirection.Incoming) AccentEmerald else AccentBlue)
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        "${item.peerName} · ${formatRelativeTime(item.updatedAt)}",
+                        color = TextMuted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(10.dp))
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    item.title,
-                    color = TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    "${item.peerName} · ${formatBytes(item.sizeBytes)} · ${formatRelativeTime(item.updatedAt)}",
-                    color = TextMuted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (inlineThumb == null) {
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
@@ -1360,22 +1434,70 @@ private fun ItemCard(
                     )
                 }
             }
-        }
-
-        if (item.kind == ItemKind.Message && !item.messageText.isNullOrBlank()) {
             Text(
                 item.messageText,
-                color = TextSecondary,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(BgInput)
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                color = TextPrimary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                maxLines = 5,
+                overflow = TextOverflow.Ellipsis
             )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (inlineThumb == null) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(iconBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            itemIcon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        item.title,
+                        color = TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${item.peerName} · ${formatBytes(item.sizeBytes)} · ${formatRelativeTime(item.updatedAt)}",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (inlineThumb == null) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(badgeColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            item.deliveryBadge(),
+                            color = badgeColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
 
         // Clean, calm icon action row (no screaming red text buttons!)
@@ -1689,16 +1811,37 @@ private fun ContactCard(
                 Spacer(Modifier.width(6.dp))
                 Text(contact.name, color = TextPrimary, fontWeight = FontWeight.SemiBold)
             }
-            val addr = buildString {
-                if (contact.ip.isNotBlank()) append(contact.ip)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (contact.ip.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(AccentEmerald.copy(alpha = 0.14f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text("LAN", color = AccentEmerald, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("${contact.ip}:${contact.port}", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+                    }
+                }
                 val ts = contact.normalizedTailscaleIp()
                 if (ts != null) {
-                    if (isNotEmpty()) append(" · ")
-                    append("VPN $ts")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(AccentBlue.copy(alpha = 0.14f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text("VPN", color = AccentBlue, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("$ts:${contact.port}", color = TextSecondary, fontSize = 11.sp, maxLines = 1)
+                    }
                 }
-                append(":${contact.port}")
             }
-            Text(addr, color = TextMuted, fontSize = 11.sp)
         }
         IconButton(onClick = onEdit) {
             Icon(Icons.Default.Edit, contentDescription = "Editar", tint = TextSecondary, modifier = Modifier.size(18.dp))
