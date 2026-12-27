@@ -1271,7 +1271,7 @@ impl RocaBuzonApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(rgb(if online { ACCENT_EMERALD } else { 0x60a5fa }))
-                                            .child(device_badge_code(&c.icon)),
+                                            .child(contact_monogram(&c.name)),
                                     )
                                     .child(
                                         div()
@@ -4108,6 +4108,27 @@ impl Render for RocaBuzonApp {
     }
 }
 
+fn contact_monogram(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return "EQ".to_string();
+    }
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.len() >= 2 {
+        let a = words[0].chars().next().unwrap_or('E');
+        let b = words[1].chars().next().unwrap_or('Q');
+        return format!("{a}{b}").to_uppercase();
+    }
+    // CamelCase support: "RocaMovil" -> "RM"
+    let chars: Vec<char> = trimmed.chars().collect();
+    let first = chars[0];
+    if let Some(second_upper) = chars.iter().skip(1).find(|c| c.is_uppercase()) {
+        return format!("{first}{second_upper}").to_uppercase();
+    }
+    chars.iter().take(2).collect::<String>().to_uppercase()
+}
+
+#[allow(dead_code)]
 fn device_badge_code(icon_key: &str) -> &'static str {
     match icon_key {
         "pc" => "PC",
