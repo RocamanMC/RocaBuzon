@@ -120,9 +120,43 @@ pub struct AppConfig {
     /// Subred / VLAN lógica (ej. "casa", "oficina"). Vacío = red abierta por defecto.
     #[serde(default)]
     pub vlan_name: String,
-    /// PIN o contraseña compartida para cifrar la autenticación de la conexión.
+    /// PIN o contraseña compartida para cifrar la autenticación y contenido (E2EE).
     #[serde(default)]
     pub network_pin: String,
+    /// Horas para auto-limpiar el historial completado (0 = nunca, 1, 6, 24, 168).
+    #[serde(default = "default_history_retention_hours")]
+    pub history_retention_hours: u64,
+    /// Frecuencia de sincronización (2 = Tiempo real, 5 = Equilibrado, 15 = Ahorro).
+    #[serde(default = "default_refresh_interval_secs")]
+    pub refresh_interval_secs: u64,
+    /// Modo de recepción: "auto" o "contacts_only".
+    #[serde(default = "default_receive_mode")]
+    pub receive_mode: String,
+    /// Notificaciones nativas del sistema al recibir o entregar.
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    /// Minimizar a bandeja / segundo plano al cerrar (Windows).
+    #[serde(default = "default_true")]
+    pub minimize_to_tray: bool,
+    /// Arrancar automáticamente con Windows (clave HKCU Run).
+    #[serde(default)]
+    pub start_with_windows: bool,
+}
+
+fn default_history_retention_hours() -> u64 {
+    24
+}
+
+fn default_refresh_interval_secs() -> u64 {
+    2
+}
+
+fn default_receive_mode() -> String {
+    "auto".to_string()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl AppConfig {
@@ -141,6 +175,12 @@ impl AppConfig {
             idle_background_mode: true,
             vlan_name: String::new(),
             network_pin: String::new(),
+            history_retention_hours: default_history_retention_hours(),
+            refresh_interval_secs: default_refresh_interval_secs(),
+            receive_mode: default_receive_mode(),
+            notifications_enabled: true,
+            minimize_to_tray: true,
+            start_with_windows: false,
         }
     }
 
@@ -175,6 +215,63 @@ impl AppConfig {
             (Some(local), Some(rem)) => local == rem,
             _ => false,
         }
+    }
+
+    /// Clave de 32 bytes derivada de VLAN + PIN para cifrado extremo a extremo (E2EE).
+    pub fn e2ee_key(&self) -> Option<[u8; 32]> {
+        if self.network_pin.trim().is_empty() {
+            return None;
+        }
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        h.update(
+            format!(
+                "rocabuzon-e2ee-v1|{}|{}",
+                self.normalized_vlan(),
+                self.network_pin.trim()
+            )
+            .as_bytes(),
+        );
+        let digest = h.finalize();
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&digest);
+        Some(key)
+    }
+
+    /// Cadena compacta de emparejamiento rápido (QR / pegar en móvil).
+    pub fn qr_payload(&self, lan_ip: &str, vpn_ip: Option<&str>) -> String {
+        serde_json::json!({
+            "app": "RocaBuzon",
+            "name": self.device_name,
+            "ip": lan_ip,
+            "ts": vpn_ip.unwrap_or(""),
+            "port": self.tcp_port,
+            "vlan": self.vlan_name,
+            "pin": self.network_pin,
+        })
+        .to_string()
+    }
+}
+
+/// Cifrado/descifrado simétrico en streaming (CTR con bloques SHA-256) compatible con Android.
+pub fn xor_stream_cipher(data: &mut [u8], key: &[u8; 32], item_id: &str, offset: u64) {
+    use sha2::{Digest, Sha256};
+    let mut pos = 0usize;
+    let mut cur_offset = offset;
+    while pos < data.len() {
+        let block_idx = cur_offset / 32;
+        let block_off = (cur_offset % 32) as usize;
+        let mut h = Sha256::new();
+        h.update(key);
+        h.update(item_id.as_bytes());
+        h.update(block_idx.to_be_bytes());
+        let stream = h.finalize();
+        let avail = (32 - block_off).min(data.len() - pos);
+        for i in 0..avail {
+            data[pos + i] ^= stream[block_off + i];
+        }
+        pos += avail;
+        cur_offset += avail as u64;
     }
 }
 

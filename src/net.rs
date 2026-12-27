@@ -51,10 +51,11 @@ pub fn spawn_p2p_engine(
                     }
                 });
 
-                // Sincronización periódica rápida (2 s) con IPs guardadas (Wi-Fi + VPN) y peers descubiertos
+                // Sincronización periódica con frecuencia configurable (modo de energía)
                 let mut last_sync_by_addr: HashMap<String, u64> = HashMap::new();
                 let mut last_ip_refresh: u64 = now_unix();
-                let mut tick = tokio::time::interval(Duration::from_secs(2));
+                let mut last_auto_sync_ts: u64 = 0;
+                let mut tick = tokio::time::interval(Duration::from_secs(1));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
                 loop {
@@ -93,8 +94,15 @@ pub fn spawn_p2p_engine(
                                 refresh_local_addresses(&inner);
                                 last_ip_refresh = now;
                             }
-                            let auto_sync = inner.lock().unwrap().snapshot.config.auto_sync;
-                            if auto_sync {
+                            let (auto_sync, interval_secs) = {
+                                let g = inner.lock().unwrap();
+                                (
+                                    g.snapshot.config.auto_sync,
+                                    g.snapshot.config.refresh_interval_secs.max(1),
+                                )
+                            };
+                            if auto_sync && now.saturating_sub(last_auto_sync_ts) >= interval_secs {
+                                last_auto_sync_ts = now;
                                 sync_all_peers(&inner, &event_tx, &mut last_sync_by_addr, false).await;
                             }
                         }
@@ -335,13 +343,24 @@ async fn handle_client(
                         let mut file = tokio::fs::File::open(&path)
                             .await
                             .with_context(|| format!("No se pudo abrir {}", path.display()))?;
+                        let e2ee_key = cfg.e2ee_key();
+                        let mut offset: u64 = 0;
                         let mut buf = vec![0u8; 64 * 1024];
                         loop {
                             let read = file.read(&mut buf).await?;
                             if read == 0 {
                                 break;
                             }
+                            if let Some(key) = &e2ee_key {
+                                crate::model::xor_stream_cipher(
+                                    &mut buf[..read],
+                                    key,
+                                    &item.id,
+                                    offset,
+                                );
+                            }
                             write_half.write_all(&buf[..read]).await?;
+                            offset += read as u64;
                         }
                         write_half.flush().await?;
                     }
@@ -811,6 +830,8 @@ async fn sync_with_peer(
             let tmp = dest.with_extension("rbpart");
             let _ = tokio::fs::create_dir_all(&cfg.download_dir).await;
             let mut file = tokio::fs::File::create(&tmp).await?;
+            let e2ee_key = cfg.e2ee_key();
+            let mut offset: u64 = 0;
             let mut remaining = header.size_bytes;
             let mut hasher = Sha256::new();
             let mut buf = vec![0u8; 64 * 1024];
@@ -822,8 +843,12 @@ async fn sync_with_peer(
                     let _ = tokio::fs::remove_file(&tmp).await;
                     anyhow::bail!("Conexión cortada durante la descarga de {}", header.title);
                 }
+                if let Some(key) = &e2ee_key {
+                    crate::model::xor_stream_cipher(&mut buf[..n], key, &header.id, offset);
+                }
                 hasher.update(&buf[..n]);
                 file.write_all(&buf[..n]).await?;
+                offset += n as u64;
                 remaining -= n as u64;
             }
             file.flush().await?;
@@ -899,6 +924,9 @@ async fn sync_with_peer(
         let _ = read_json::<WireResponse, _>(&mut reader).await;
 
         received_count += 1;
+        if cfg.notifications_enabled {
+            crate::state::show_windows_toast("RocaBuzon", &display_sender);
+        }
         let _ = event_tx.send(NetEvent::SnapshotUpdated(display_sender));
     }
 

@@ -44,6 +44,8 @@ enum ActiveField {
     SettingsName,
     SettingsVlan,
     SettingsPin,
+    SettingsTcpPort,
+    SettingsUdpPort,
     ChatInput,
 }
 
@@ -112,6 +114,14 @@ pub struct RocaBuzonApp {
     cfg_auto_sync: bool,
     cfg_vlan_name: String,
     cfg_network_pin: String,
+    cfg_tcp_port: String,
+    cfg_udp_port: String,
+    cfg_history_retention_hours: u64,
+    cfg_refresh_interval_secs: u64,
+    cfg_receive_mode: String,
+    cfg_notifications_enabled: bool,
+    cfg_minimize_to_tray: bool,
+    cfg_start_with_windows: bool,
 
     // Group form state
     grp_name: String,
@@ -199,6 +209,14 @@ impl RocaBuzonApp {
             cfg_auto_sync: cfg.auto_sync,
             cfg_vlan_name: cfg.vlan_name,
             cfg_network_pin: cfg.network_pin,
+            cfg_tcp_port: cfg.tcp_port.to_string(),
+            cfg_udp_port: cfg.udp_port.to_string(),
+            cfg_history_retention_hours: cfg.history_retention_hours,
+            cfg_refresh_interval_secs: cfg.refresh_interval_secs,
+            cfg_receive_mode: cfg.receive_mode,
+            cfg_notifications_enabled: cfg.notifications_enabled,
+            cfg_minimize_to_tray: cfg.minimize_to_tray,
+            cfg_start_with_windows: cfg.start_with_windows,
             grp_name: String::new(),
             grp_icon: "family".to_string(),
             grp_member_ids: Vec::new(),
@@ -333,6 +351,14 @@ impl RocaBuzonApp {
         self.cfg_auto_sync = cfg.auto_sync;
         self.cfg_vlan_name = cfg.vlan_name;
         self.cfg_network_pin = cfg.network_pin;
+        self.cfg_tcp_port = cfg.tcp_port.to_string();
+        self.cfg_udp_port = cfg.udp_port.to_string();
+        self.cfg_history_retention_hours = cfg.history_retention_hours;
+        self.cfg_refresh_interval_secs = cfg.refresh_interval_secs;
+        self.cfg_receive_mode = cfg.receive_mode;
+        self.cfg_notifications_enabled = cfg.notifications_enabled;
+        self.cfg_minimize_to_tray = cfg.minimize_to_tray;
+        self.cfg_start_with_windows = cfg.start_with_windows;
         self.form_error = None;
         self.modal = ModalKind::SettingsForm;
         self.active_field = Some(ActiveField::SettingsName);
@@ -592,6 +618,22 @@ impl RocaBuzonApp {
         cfg.auto_sync = self.cfg_auto_sync;
         cfg.vlan_name = self.cfg_vlan_name.trim().to_string();
         cfg.network_pin = self.cfg_network_pin.trim().to_string();
+        if let Ok(p) = self.cfg_tcp_port.trim().parse::<u16>() {
+            if p >= 1024 {
+                cfg.tcp_port = p;
+            }
+        }
+        if let Ok(p) = self.cfg_udp_port.trim().parse::<u16>() {
+            if p >= 1024 {
+                cfg.udp_port = p;
+            }
+        }
+        cfg.history_retention_hours = self.cfg_history_retention_hours;
+        cfg.refresh_interval_secs = self.cfg_refresh_interval_secs;
+        cfg.receive_mode = self.cfg_receive_mode.clone();
+        cfg.notifications_enabled = self.cfg_notifications_enabled;
+        cfg.minimize_to_tray = self.cfg_minimize_to_tray;
+        cfg.start_with_windows = self.cfg_start_with_windows;
         match self.core.update_config(cfg) {
             Ok(()) => {
                 self.modal = ModalKind::None;
@@ -772,7 +814,9 @@ impl RocaBuzonApp {
                 }
                 ActiveField::SettingsName
                 | ActiveField::SettingsVlan
-                | ActiveField::SettingsPin => self.submit_settings(cx),
+                | ActiveField::SettingsPin
+                | ActiveField::SettingsTcpPort
+                | ActiveField::SettingsUdpPort => self.submit_settings(cx),
                 ActiveField::GroupName => self.submit_group(cx),
                 ActiveField::ChatInput => self.send_chat_draft(cx),
                 ActiveField::Search => {}
@@ -822,6 +866,8 @@ impl RocaBuzonApp {
             ActiveField::SettingsName => self.cfg_name.push_str(text),
             ActiveField::SettingsVlan => self.cfg_vlan_name.push_str(text),
             ActiveField::SettingsPin => self.cfg_network_pin.push_str(text),
+            ActiveField::SettingsTcpPort => self.cfg_tcp_port.push_str(text),
+            ActiveField::SettingsUdpPort => self.cfg_udp_port.push_str(text),
             ActiveField::ChatInput => self.chat_draft.push_str(text),
         }
     }
@@ -860,6 +906,12 @@ impl RocaBuzonApp {
             }
             ActiveField::SettingsPin => {
                 self.cfg_network_pin.pop();
+            }
+            ActiveField::SettingsTcpPort => {
+                self.cfg_tcp_port.pop();
+            }
+            ActiveField::SettingsUdpPort => {
+                self.cfg_udp_port.pop();
             }
             ActiveField::ChatInput => {
                 self.chat_draft.pop();
@@ -1778,6 +1830,27 @@ impl RocaBuzonApp {
                                         this.refresh(cx);
                                     }))
                                     .child("↻"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-open-downloads")
+                                    .px_2p5()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .cursor_pointer()
+                                    .whitespace_nowrap()
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+                                    .on_click(cx.listener(|this, _, _, _| {
+                                        let dir = this.snapshot.config.download_dir.clone();
+                                        let _ = std::fs::create_dir_all(&dir);
+                                        open_in_file_manager(&dir);
+                                    }))
+                                    .child("Descargas"),
                             ),
                     ),
             )
@@ -3250,6 +3323,200 @@ impl RocaBuzonApp {
                         ))
                         .child(
                             div()
+                                .flex()
+                                .gap_2()
+                                .child(div().flex_1().child(self.form_input(
+                                    "Puerto TCP",
+                                    &self.cfg_tcp_port,
+                                    "42778",
+                                    ActiveField::SettingsTcpPort,
+                                    cx,
+                                )))
+                                .child(div().flex_1().child(self.form_input(
+                                    "Puerto UDP",
+                                    &self.cfg_udp_port,
+                                    "42777",
+                                    ActiveField::SettingsUdpPort,
+                                    cx,
+                                ))),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("Auto-limpieza del historial"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_1p5()
+                                        .children([(0u64, "Nunca"), (1, "1 h"), (6, "6 h"), (24, "24 h"), (168, "7 días")].into_iter().map(|(h, lbl)| {
+                                            let active = self.cfg_history_retention_hours == h;
+                                            div()
+                                                .id(SharedString::from(format!("ret-{h}")))
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_md()
+                                                .cursor_pointer()
+                                                .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
+                                                .border_1()
+                                                .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
+                                                .text_xs()
+                                                .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cfg_history_retention_hours = h;
+                                                    cx.notify();
+                                                }))
+                                                .child(lbl)
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("Modo de energía (frecuencia de refresco)"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .children([(2u64, "Tiempo real (2 s)"), (5, "Equilibrado (5 s)"), (15, "Ahorro (15 s)")].into_iter().map(|(secs, lbl)| {
+                                            let active = self.cfg_refresh_interval_secs == secs;
+                                            div()
+                                                .id(SharedString::from(format!("pwr-{secs}")))
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_md()
+                                                .cursor_pointer()
+                                                .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
+                                                .border_1()
+                                                .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
+                                                .text_xs()
+                                                .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cfg_refresh_interval_secs = secs;
+                                                    cx.notify();
+                                                }))
+                                                .child(lbl)
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("Modo de recepción"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_1p5()
+                                        .children([("auto", "Aceptar siempre"), ("contacts_only", "Solo guardados")].into_iter().map(|(mode, lbl)| {
+                                            let m = mode.to_string();
+                                            let active = self.cfg_receive_mode == mode;
+                                            div()
+                                                .id(SharedString::from(format!("rcv-{mode}")))
+                                                .px_2p5()
+                                                .py_1()
+                                                .rounded_md()
+                                                .cursor_pointer()
+                                                .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
+                                                .border_1()
+                                                .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
+                                                .text_xs()
+                                                .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cfg_receive_mode = m.clone();
+                                                    cx.notify();
+                                                }))
+                                                .child(lbl)
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("toggle-notifs")
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cfg_notifications_enabled = !this.cfg_notifications_enabled;
+                                    cx.notify();
+                                }))
+                                .child(div().text_sm().text_color(rgb(if self.cfg_notifications_enabled { ACCENT_EMERALD } else { TEXT_MUTED })).child(if self.cfg_notifications_enabled { "☑" } else { "☐" }))
+                                .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child("Notificaciones nativas de Windows al recibir")),
+                        )
+                        .child(
+                            div()
+                                .id("toggle-tray")
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cfg_minimize_to_tray = !this.cfg_minimize_to_tray;
+                                    cx.notify();
+                                }))
+                                .child(div().text_sm().text_color(rgb(if self.cfg_minimize_to_tray { ACCENT_EMERALD } else { TEXT_MUTED })).child(if self.cfg_minimize_to_tray { "☑" } else { "☐" }))
+                                .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child("Mantener en segundo plano (bandeja del sistema)")),
+                        )
+                        .child(
+                            div()
+                                .id("toggle-autostart")
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cfg_start_with_windows = !this.cfg_start_with_windows;
+                                    cx.notify();
+                                }))
+                                .child(div().text_sm().text_color(rgb(if self.cfg_start_with_windows { ACCENT_EMERALD } else { TEXT_MUTED })).child(if self.cfg_start_with_windows { "☑" } else { "☐" }))
+                                .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child("Iniciar automáticamente con Windows")),
+                        )
+                        .child(
+                            div()
+                                .id("btn-copy-qr-payload")
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md()
+                                .bg(rgb(0x102a33))
+                                .border_1()
+                                .border_color(rgb(ACCENT_EMERALD))
+                                .text_xs()
+                                .text_color(rgb(ACCENT_EMERALD))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let payload = this.snapshot.config.qr_payload(
+                                        &this.snapshot.local_ip,
+                                        this.snapshot.tailscale_ip.as_deref(),
+                                    );
+                                    cx.write_to_clipboard(ClipboardItem::new_string(payload));
+                                    this.core.set_event("Código de emparejamiento copiado para pegar en el móvil");
+                                    this.refresh(cx);
+                                }))
+                                .child("Copiar código de emparejamiento (para añadir este PC en móvil)"),
+                        )
+                        .child(
+                            div()
                                 .id("toggle-autosync")
                                 .flex()
                                 .items_center()
@@ -3636,7 +3903,8 @@ impl RocaBuzonApp {
             .justify_center()
             .child(
                 div()
-                    .w(px(460.0))
+                    .w(px(500.0))
+                    .max_h(px(640.0))
                     .p_5()
                     .rounded_xl()
                     .bg(rgb(BG_MODAL))
@@ -3652,7 +3920,14 @@ impl RocaBuzonApp {
                             .text_color(rgb(TEXT_PRIMARY))
                             .child(title.to_string()),
                     )
-                    .child(content),
+                    .child(
+                        div()
+                            .id("modal-body-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(content),
+                    ),
             )
     }
 

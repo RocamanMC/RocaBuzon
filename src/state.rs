@@ -25,7 +25,7 @@ impl SharedCore {
         let contacts = store.load_contacts()?;
         let groups = store.load_groups().unwrap_or_default();
         let mut items = store.load_queue()?;
-        // Reset any interrupted transfers back to Pending and auto-prune completed items older than 24h.
+        // Reset any interrupted transfers back to Pending and auto-prune completed items.
         let mut changed = false;
         for item in &mut items {
             if item.status == ItemStatus::Transferring {
@@ -33,17 +33,21 @@ impl SharedCore {
                 changed = true;
             }
         }
-        let now = now_unix();
-        let before = items.len();
-        items.retain(|i| {
-            if matches!(i.status, ItemStatus::Delivered | ItemStatus::Received) {
-                now.saturating_sub(i.updated_at) < 86_400
-            } else {
-                true
+        let retention_h = config.history_retention_hours;
+        if retention_h > 0 {
+            let now = now_unix();
+            let max_age = retention_h.saturating_mul(3600);
+            let before = items.len();
+            items.retain(|i| {
+                if matches!(i.status, ItemStatus::Delivered | ItemStatus::Received) {
+                    now.saturating_sub(i.updated_at) < max_age
+                } else {
+                    true
+                }
+            });
+            if items.len() != before {
+                changed = true;
             }
-        });
-        if items.len() != before {
-            changed = true;
         }
         if changed {
             let _ = store.save_queue(&items);
@@ -380,8 +384,13 @@ impl SharedCore {
         let mut g = self.inner.lock().unwrap();
         g.snapshot.config = cfg.clone();
         g.store.save_config(&cfg)?;
-        g.snapshot.last_event = Some(format!("Ajustes guardados: {}", cfg.device_name));
+        g.snapshot.last_event = Some(if cfg.has_security() {
+            "Ajustes guardados · Red protegida (E2EE)".to_string()
+        } else {
+            format!("Ajustes guardados: {}", cfg.device_name)
+        });
         drop(g);
+        apply_start_with_windows(cfg.start_with_windows);
         let _ = self.net_tx.send(NetCommand::ReloadConfig(cfg));
         Ok(())
     }
@@ -456,6 +465,60 @@ pub fn detect_local_ip() -> String {
         }
     }
     "127.0.0.1".to_string()
+}
+
+pub fn apply_start_with_windows(enabled: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let run_key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        if enabled {
+            if let Ok(exe) = std::env::current_exe() {
+                let exe_val = format!("\"{}\"", exe.display());
+                let _ = std::process::Command::new("reg")
+                    .args(["add", run_key, "/v", "RocaBuzon", "/t", "REG_SZ", "/d", &exe_val, "/f"])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn();
+            }
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", run_key, "/v", "RocaBuzon", "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enabled;
+    }
+}
+
+pub fn show_windows_toast(title: &str, body: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let safe_title = title.replace('\'', " ").replace('"', " ");
+        let safe_body = body.replace('\'', " ").replace('"', " ");
+        let ps = format!(
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+             $t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
+             $nodes = $t.GetElementsByTagName('text'); \
+             $nodes.Item(0).AppendChild($t.CreateTextNode('{safe_title}')) | Out-Null; \
+             $nodes.Item(1).AppendChild($t.CreateTextNode('{safe_body}')) | Out-Null; \
+             $toast = [Windows.UI.Notifications.ToastNotification]::new($t); \
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('RocaBuzon').Show($toast)"
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (title, body);
+    }
 }
 
 pub fn detect_tailscale_ip() -> Option<String> {

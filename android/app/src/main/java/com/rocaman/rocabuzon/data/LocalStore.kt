@@ -42,7 +42,12 @@ class LocalStore(private val context: Context) {
                 udpPort = j.optInt("udp_port", DEFAULT_UDP_PORT),
                 autoSync = j.optBoolean("auto_sync", true),
                 vlanName = j.optString("vlan_name", ""),
-                networkPin = j.optString("network_pin", "")
+                networkPin = j.optString("network_pin", ""),
+                historyRetentionHours = j.optInt("history_retention_hours", 24),
+                refreshIntervalSecs = j.optInt("refresh_interval_secs", 2),
+                receiveMode = j.optString("receive_mode", "auto").ifBlank { "auto" },
+                notificationsEnabled = j.optBoolean("notifications_enabled", true),
+                downloadSubfolder = j.optString("download_subfolder", "RocaBuzon").ifBlank { "RocaBuzon" }
             )
         }.getOrElse { AppConfig() }
     }
@@ -57,6 +62,11 @@ class LocalStore(private val context: Context) {
             put("auto_sync", cfg.autoSync)
             put("vlan_name", cfg.vlanName)
             put("network_pin", cfg.networkPin)
+            put("history_retention_hours", cfg.historyRetentionHours)
+            put("refresh_interval_secs", cfg.refreshIntervalSecs)
+            put("receive_mode", cfg.receiveMode)
+            put("notifications_enabled", cfg.notificationsEnabled)
+            put("download_subfolder", cfg.downloadSubfolder)
         }
         writeAtomic(configFile, j.toString(2))
     }

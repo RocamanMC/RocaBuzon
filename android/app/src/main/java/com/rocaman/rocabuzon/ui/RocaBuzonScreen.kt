@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -87,7 +88,7 @@ fun RocaBuzonScreen(
     onRetryItem: (String) -> Unit,
     onDeleteItem: (String) -> Unit,
     onClearHistory: () -> Unit,
-    onUpdateConfig: (String, String, Boolean, String, String) -> Unit,
+    onUpdateConfig: (AppConfig) -> Unit,
     onForceExit: () -> Unit
 ) {
     var currentTab by remember { mutableIntStateOf(0) } // 0 = Buzón, 1 = Equipos
@@ -1032,13 +1033,26 @@ fun RocaBuzonScreen(
         var autoSync by remember { mutableStateOf(snapshot.config.autoSync) }
         var vlan by remember { mutableStateOf(snapshot.config.vlanName) }
         var pin by remember { mutableStateOf(snapshot.config.networkPin) }
+        var tcpPort by remember { mutableStateOf(snapshot.config.tcpPort.toString()) }
+        var udpPort by remember { mutableStateOf(snapshot.config.udpPort.toString()) }
+        var retentionHours by remember { mutableIntStateOf(snapshot.config.historyRetentionHours) }
+        var refreshSecs by remember { mutableIntStateOf(snapshot.config.refreshIntervalSecs) }
+        var receiveMode by remember { mutableStateOf(snapshot.config.receiveMode) }
+        var notificationsEnabled by remember { mutableStateOf(snapshot.config.notificationsEnabled) }
+        var downloadSubfolder by remember { mutableStateOf(snapshot.config.downloadSubfolder) }
 
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
             containerColor = BgSidebar,
-            title = { Text("Ajustes de este móvil", color = TextPrimary) },
+            title = { Text("Ajustes de este móvil", color = TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
@@ -1059,12 +1073,92 @@ fun RocaBuzonScreen(
                     OutlinedTextField(
                         value = pin,
                         onValueChange = { pin = it },
-                        label = { Text("PIN / Contraseña de red (opcional)") },
+                        label = { Text("PIN / Contraseña (E2EE)") },
                         placeholder = { Text("Vacío = red abierta", color = TextMuted) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         colors = darkFieldColors()
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = tcpPort,
+                            onValueChange = { tcpPort = it },
+                            label = { Text("Puerto TCP") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = darkFieldColors()
+                        )
+                        OutlinedTextField(
+                            value = udpPort,
+                            onValueChange = { udpPort = it },
+                            label = { Text("Puerto UDP") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            colors = darkFieldColors()
+                        )
+                    }
+                    OutlinedTextField(
+                        value = downloadSubfolder,
+                        onValueChange = { downloadSubfolder = it },
+                        label = { Text("Subcarpeta en Descargas") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = darkFieldColors()
+                    )
+                    Text("Auto-limpieza del historial", color = TextSecondary, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(0 to "Nunca", 1 to "1 h", 6 to "6 h", 24 to "24 h", 168 to "7 días").forEach { (h, lbl) ->
+                            val sel = retentionHours == h
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) Color(0xFF1E3A5F) else BgCard)
+                                    .border(1.dp, if (sel) AccentBlue else BorderCol, RoundedCornerShape(8.dp))
+                                    .clickable { retentionHours = h }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    Text("Modo de energía (refresco)", color = TextSecondary, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(2 to "Tiempo real (2 s)", 5 to "Equilibrado (5 s)", 15 to "Ahorro (15 s)").forEach { (s, lbl) ->
+                            val sel = refreshSecs == s
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) Color(0xFF1E3A5F) else BgCard)
+                                    .border(1.dp, if (sel) AccentBlue else BorderCol, RoundedCornerShape(8.dp))
+                                    .clickable { refreshSecs = s }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    Text("Modo de recepción", color = TextSecondary, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("auto" to "Aceptar siempre", "contacts_only" to "Solo guardados").forEach { (mode, lbl) ->
+                            val sel = receiveMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (sel) Color(0xFF1E3A5F) else BgCard)
+                                    .border(1.dp, if (sel) AccentBlue else BorderCol, RoundedCornerShape(8.dp))
+                                    .clickable { receiveMode = mode }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(lbl, color = if (sel) TextPrimary else TextSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
                     IconPicker(selected = icon, onSelect = { icon = it })
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1073,12 +1167,34 @@ fun RocaBuzonScreen(
                         Checkbox(checked = autoSync, onCheckedChange = { autoSync = it })
                         Text("Sincronizar automáticamente", color = TextPrimary, fontSize = 13.sp)
                     }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { notificationsEnabled = !notificationsEnabled }
+                    ) {
+                        Checkbox(checked = notificationsEnabled, onCheckedChange = { notificationsEnabled = it })
+                        Text("Notificaciones en segundo plano", color = TextPrimary, fontSize = 13.sp)
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        onUpdateConfig(name, icon, autoSync, vlan, pin)
+                        onUpdateConfig(
+                            snapshot.config.copy(
+                                deviceName = name,
+                                icon = icon,
+                                autoSync = autoSync,
+                                vlanName = vlan,
+                                networkPin = pin,
+                                tcpPort = tcpPort.toIntOrNull() ?: DEFAULT_TCP_PORT,
+                                udpPort = udpPort.toIntOrNull() ?: DEFAULT_UDP_PORT,
+                                historyRetentionHours = retentionHours,
+                                refreshIntervalSecs = refreshSecs,
+                                receiveMode = receiveMode,
+                                notificationsEnabled = notificationsEnabled,
+                                downloadSubfolder = downloadSubfolder
+                            )
+                        )
                         showSettingsDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)

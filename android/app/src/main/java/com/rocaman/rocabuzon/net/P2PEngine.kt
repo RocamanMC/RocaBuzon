@@ -337,20 +337,22 @@ class P2PEngine(context: Context) {
         syncNow()
     }
 
-    fun updateConfig(name: String, icon: String, autoSync: Boolean, vlanName: String, networkPin: String) {
-        val cleanName = name.trim()
+    fun updateConfig(cfg: AppConfig) {
+        val cleanName = cfg.deviceName.trim()
         synchronized(lock) {
-            config = config.copy(
+            config = cfg.copy(
                 deviceName = if (cleanName.isNotEmpty()) cleanName else config.deviceName,
-                icon = icon,
-                autoSync = autoSync,
-                vlanName = vlanName.trim(),
-                networkPin = networkPin.trim()
+                vlanName = cfg.vlanName.trim(),
+                networkPin = cfg.networkPin.trim(),
+                downloadSubfolder = cfg.downloadSubfolder.trim().ifEmpty { "RocaBuzon" },
+                tcpPort = cfg.tcpPort.coerceIn(1024, 65535),
+                udpPort = cfg.udpPort.coerceIn(1024, 65535),
+                refreshIntervalSecs = cfg.refreshIntervalSecs.coerceIn(1, 60)
             )
             discovered.clear()
             store.saveConfig(config)
             lastEvent = if (config.hasSecurity()) {
-                "Ajustes guardados · Red protegida 🔒"
+                "Ajustes guardados · Red protegida (E2EE)"
             } else {
                 "Ajustes guardados: ${config.deviceName}"
             }
@@ -572,12 +574,18 @@ class P2PEngine(context: Context) {
                         if (item.kind == ItemKind.File && item.filePath != null) {
                             val file = File(item.filePath)
                             if (file.exists()) {
+                                val e2eeKey = cfg.e2eeKey()
+                                var offset = 0L
                                 FileInputStream(file).use { input ->
                                     val buf = ByteArray(64 * 1024)
                                     while (true) {
                                         val read = input.read(buf)
                                         if (read <= 0) break
+                                        if (e2eeKey != null) {
+                                            xorStreamCipher(buf, read, e2eeKey, item.id, offset)
+                                        }
                                         out.write(buf, 0, read)
+                                        offset += read
                                     }
                                     out.flush()
                                 }
@@ -725,7 +733,8 @@ class P2PEngine(context: Context) {
             syncAllPeers()
         }
         while (started) {
-            delay(2_000L)
+            val intervalMs = synchronized(lock) { (config.refreshIntervalSecs.coerceIn(1, 60)) * 1000L }
+            delay(intervalMs)
             tickCount++
             if (tickCount % 30 == 0) refreshAddresses()
             if (tickCount % 300 == 0) pruneExpiredHistory()
@@ -735,12 +744,15 @@ class P2PEngine(context: Context) {
     }
 
     private fun pruneExpiredHistory() {
+        val retentionHours = synchronized(lock) { config.historyRetentionHours }
+        if (retentionHours <= 0) return
+        val maxAge = retentionHours * 3600L
         val now = nowUnix()
         val removed = synchronized(lock) {
             val before = items.size
             items.removeAll {
                 (it.status == ItemStatus.Delivered || it.status == ItemStatus.Received) &&
-                    (now - it.updatedAt) >= 86_400L
+                    (now - it.updatedAt) >= maxAge
             }
             val diff = before - items.size
             if (diff > 0) store.saveQueue(items)
@@ -871,6 +883,8 @@ class P2PEngine(context: Context) {
                 if (kind == ItemKind.File) {
                     val tmp = File(store.receivedDir, "${UUID.randomUUID()}.rbpart")
                     val md = MessageDigest.getInstance("SHA-256")
+                    val e2eeKey = cfg.e2eeKey()
+                    var offset = 0L
                     var remaining = sizeBytes
                     val buf = ByteArray(64 * 1024)
                     FileOutputStream(tmp).use { fileOut ->
@@ -881,8 +895,12 @@ class P2PEngine(context: Context) {
                                 tmp.delete()
                                 throw IOException("Conexión cortada descargando $title")
                             }
+                            if (e2eeKey != null) {
+                                xorStreamCipher(buf, n, e2eeKey, offerId, offset)
+                            }
                             md.update(buf, 0, n)
                             fileOut.write(buf, 0, n)
+                            offset += n
                             remaining -= n
                         }
                     }
@@ -921,7 +939,9 @@ class P2PEngine(context: Context) {
                     entry
                 }
                 emit()
-                onItemReceivedListener?.invoke(receivedItem)
+                if (cfg.notificationsEnabled) {
+                    onItemReceivedListener?.invoke(receivedItem)
+                }
 
                 // 4. ACK
                 sendAck(out, input, offerId, cfg)

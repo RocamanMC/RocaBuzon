@@ -144,7 +144,12 @@ data class AppConfig(
     val udpPort: Int = DEFAULT_UDP_PORT,
     val autoSync: Boolean = true,
     val vlanName: String = "",
-    val networkPin: String = ""
+    val networkPin: String = "",
+    val historyRetentionHours: Int = 24,
+    val refreshIntervalSecs: Int = 2,
+    val receiveMode: String = "auto",
+    val notificationsEnabled: Boolean = true,
+    val downloadSubfolder: String = "RocaBuzon"
 ) {
     fun normalizedVlan(): String =
         vlanName.trim().lowercase().ifEmpty { "default" }
@@ -162,6 +167,38 @@ data class AppConfig(
         val local = authHash()
         val rem = remote?.takeIf { it.isNotBlank() && it != "null" }
         return local == rem
+    }
+
+    fun e2eeKey(): ByteArray? {
+        if (networkPin.trim().isEmpty()) return null
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val seed = "rocabuzon-e2ee-v1|${normalizedVlan()}|${networkPin.trim()}"
+        return md.digest(seed.toByteArray(Charsets.UTF_8))
+    }
+}
+
+fun xorStreamCipher(data: ByteArray, length: Int, key: ByteArray, itemId: String, offset: Long) {
+    val itemBytes = itemId.toByteArray(Charsets.UTF_8)
+    var pos = 0
+    var cur = offset
+    val idxBuf = ByteArray(8)
+    while (pos < length) {
+        val blockIdx = cur / 32L
+        val blockOff = (cur % 32L).toInt()
+        for (i in 0..7) {
+            idxBuf[i] = ((blockIdx ushr ((7 - i) * 8)) and 0xFFL).toByte()
+        }
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        md.update(key)
+        md.update(itemBytes)
+        md.update(idxBuf)
+        val stream = md.digest()
+        val avail = minOf(32 - blockOff, length - pos)
+        for (i in 0 until avail) {
+            data[pos + i] = (data[pos + i].toInt() xor stream[blockOff + i].toInt()).toByte()
+        }
+        pos += avail
+        cur += avail.toLong()
     }
 }
 
