@@ -1634,105 +1634,118 @@ impl RocaBuzonApp {
                     .border_b_1()
                     .border_color(rgb(BORDER))
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
                     .gap_3()
+                    // Row 1: Title + Buzón/Chat segmented toggle
                     .child(
                         div()
-                            .flex_1()
-                            .min_w(px(220.0))
+                            .w_full()
                             .flex()
-                            .flex_col()
-                            .gap_1()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
                                     .flex()
-                                    .items_center()
-                                    .gap_3()
+                                    .flex_col()
+                                    .gap_0p5()
                                     .child(
                                         div()
                                             .text_lg()
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
                                             .child(header_title),
                                     )
                                     .child(
                                         div()
-                                            .flex()
-                                            .items_center()
-                                            .p_0p5()
-                                            .rounded_md()
-                                            .bg(rgb(BG_INPUT))
-                                            .border_1()
-                                            .border_color(rgb(BORDER))
-                                            .child(
-                                                div()
-                                                    .id("mode-inbox")
-                                                    .px_2p5()
-                                                    .py_0p5()
-                                                    .rounded_sm()
-                                                    .text_xs()
-                                                    .cursor_pointer()
-                                                    .bg(rgb(if self.main_mode == MainViewMode::Inbox {
-                                                        0x1e3a5f
-                                                    } else {
-                                                        BG_INPUT
-                                                    }))
-                                                    .text_color(rgb(if self.main_mode == MainViewMode::Inbox {
-                                                        TEXT_PRIMARY
-                                                    } else {
-                                                        TEXT_MUTED
-                                                    }))
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.main_mode = MainViewMode::Inbox;
-                                                        cx.notify();
-                                                    }))
-                                                    .child("Buzón"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("mode-chat")
-                                                    .px_2p5()
-                                                    .py_0p5()
-                                                    .rounded_sm()
-                                                    .text_xs()
-                                                    .cursor_pointer()
-                                                    .bg(rgb(if self.main_mode == MainViewMode::Chat {
-                                                        0x1e3a5f
-                                                    } else {
-                                                        BG_INPUT
-                                                    }))
-                                                    .text_color(rgb(if self.main_mode == MainViewMode::Chat {
-                                                        TEXT_PRIMARY
-                                                    } else {
-                                                        TEXT_MUTED
-                                                    }))
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.main_mode = MainViewMode::Chat;
-                                                        this.active_field = Some(ActiveField::ChatInput);
-                                                        this.focus_handle.focus(window, cx);
-                                                        cx.notify();
-                                                    }))
-                                                    .child("Chat"),
-                                            ),
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(if self.main_mode == MainViewMode::Chat {
+                                                "Conversación instantánea con aviso PUSH y cola offline."
+                                            } else {
+                                                "Envíos instantáneos cuando ambos están online, cola si están apagados."
+                                            }),
                                     ),
                             )
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child(if self.main_mode == MainViewMode::Chat {
-                                        "Conversación instantánea con aviso PUSH (y cola offline si está apagado)."
-                                    } else {
-                                        "Los envíos se guardan en tu cola y se entregan al instante cuando el otro equipo se conecta."
-                                    }),
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .p_0p5()
+                                    .rounded_md()
+                                    .bg(rgb(BG_INPUT))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .child(
+                                        div()
+                                            .id("mode-inbox")
+                                            .px_3()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .whitespace_nowrap()
+                                            .cursor_pointer()
+                                            .bg(rgb(if self.main_mode == MainViewMode::Inbox {
+                                                0x1e3a5f
+                                            } else {
+                                                BG_INPUT
+                                            }))
+                                            .text_color(rgb(if self.main_mode == MainViewMode::Inbox {
+                                                TEXT_PRIMARY
+                                            } else {
+                                                TEXT_MUTED
+                                            }))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.main_mode = MainViewMode::Inbox;
+                                                cx.notify();
+                                            }))
+                                            .child("Buzón"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("mode-chat")
+                                            .px_3()
+                                            .py_1()
+                                            .rounded_sm()
+                                            .text_xs()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .whitespace_nowrap()
+                                            .cursor_pointer()
+                                            .bg(rgb(if self.main_mode == MainViewMode::Chat {
+                                                0x1e3a5f
+                                            } else {
+                                                BG_INPUT
+                                            }))
+                                            .text_color(rgb(if self.main_mode == MainViewMode::Chat {
+                                                TEXT_PRIMARY
+                                            } else {
+                                                TEXT_MUTED
+                                            }))
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.main_mode = MainViewMode::Chat;
+                                                this.active_field = Some(ActiveField::ChatInput);
+                                                this.focus_handle.focus(window, cx);
+                                                cx.notify();
+                                            }))
+                                            .child("Chat"),
+                                    ),
                             ),
                     )
+                    // Row 2: Action buttons toolbar (never overlaps title!)
                     .child(
                         div()
-                            .flex_shrink_0()
+                            .w_full()
                             .flex()
+                            .flex_wrap()
                             .items_center()
                             .gap_2()
                             .child(
