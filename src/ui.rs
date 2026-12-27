@@ -1,6 +1,7 @@
+use crate::icons::icon_svg;
 use crate::model::{
     AppSnapshot, Contact, DeviceGroup, ICON_PRESETS, ItemDirection, ItemKind, ItemStatus, NetEvent,
-    QueueItem, StatusFilter, format_bytes, format_relative_time, icon_glyph, now_unix,
+    QueueItem, StatusFilter, format_bytes, format_relative_time, now_unix,
 };
 use crate::state::SharedCore;
 use gpui::{
@@ -1088,7 +1089,7 @@ impl RocaBuzonApp {
                                 .items_center()
                                 .justify_center()
                                 .text_base()
-                                .child(icon_glyph(&cfg.icon)),
+                                .child(icon_svg(&cfg.icon, 18.0, 0x60a5fa)),
                         )
                         .child(
                             div()
@@ -1207,7 +1208,7 @@ impl RocaBuzonApp {
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(rgb(0x60a5fa))
-                                            .child("≡"),
+                                            .child(icon_svg("all", 14.0, 0x60a5fa)),
                                     )
                                     .child(
                                         div()
@@ -1268,14 +1269,11 @@ impl RocaBuzonApp {
                                             .items_center()
                                             .justify_center()
                                             .flex_shrink_0()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_color(rgb(if online { ACCENT_EMERALD } else { 0x60a5fa }))
-                                            .child(if c.icon == "auto" || c.icon.trim().is_empty() {
-                                                contact_monogram(&c.name)
-                                            } else {
-                                                device_badge_code(&c.icon).to_string()
-                                            }),
+                                            .child(icon_svg(
+                                                &c.icon,
+                                                15.0,
+                                                if online { ACCENT_EMERALD } else { 0x60a5fa },
+                                            )),
                                     )
                                     .child(
                                         div()
@@ -1436,7 +1434,7 @@ impl RocaBuzonApp {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(div().text_sm().child(icon_glyph(&group.icon)))
+                                    .child(icon_svg(&group.icon, 15.0, ACCENT_AMBER))
                                     .child(
                                         div()
                                             .flex()
@@ -1526,7 +1524,7 @@ impl RocaBuzonApp {
                                         .flex()
                                         .items_center()
                                         .gap_2()
-                                        .child(div().text_sm().child(icon_glyph(&peer.icon)))
+                                        .child(icon_svg(&peer.icon, 15.0, ACCENT_EMERALD))
                                         .child(
                                             div()
                                                 .flex()
@@ -1578,12 +1576,10 @@ impl RocaBuzonApp {
                 .iter()
                 .find(|c| &c.id == id)
                 .map(|c| match (c.ip.trim().is_empty(), c.normalized_tailscale_ip()) {
-                    (false, Some(ts)) => {
-                        format!("{} {} ({} · VPN {})", icon_glyph(&c.icon), c.name, c.ip, ts)
-                    }
-                    (false, None) => format!("{} {} ({})", icon_glyph(&c.icon), c.name, c.ip),
-                    (true, Some(ts)) => format!("{} {} (VPN {})", icon_glyph(&c.icon), c.name, ts),
-                    (true, None) => format!("{} {}", icon_glyph(&c.icon), c.name),
+                    (false, Some(ts)) => format!("{} ({} · VPN {})", c.name, c.ip, ts),
+                    (false, None) => format!("{} ({})", c.name, c.ip),
+                    (true, Some(ts)) => format!("{} (VPN {})", c.name, ts),
+                    (true, None) => c.name.clone(),
                 })
                 .unwrap_or_else(|| "Buzón general".to_string())
         } else {
@@ -3163,7 +3159,7 @@ impl RocaBuzonApp {
                                             .flex()
                                             .items_center()
                                             .gap_2p5()
-                                            .child(div().text_base().child(icon_glyph(&grp.icon)))
+                                            .child(icon_svg(&grp.icon, 16.0, ACCENT_AMBER))
                                             .child(
                                                 div()
                                                     .flex()
@@ -3226,7 +3222,7 @@ impl RocaBuzonApp {
                                         .flex()
                                         .items_center()
                                         .gap_2p5()
-                                        .child(div().text_base().child(icon_glyph(&c.icon)))
+                                        .child(icon_svg(&c.icon, 16.0, 0x60a5fa))
                                         .child(
                                             div()
                                                 .flex()
@@ -3683,7 +3679,7 @@ impl RocaBuzonApp {
                                                 }))
                                                 .child(if checked { "☑" } else { "☐" }),
                                         )
-                                        .child(div().text_sm().child(icon_glyph(&c.icon)))
+                                        .child(icon_svg(&c.icon, 14.0, 0x60a5fa))
                                         .child(
                                             div()
                                                 .text_sm()
@@ -4042,42 +4038,23 @@ impl RocaBuzonApp {
                     .flex()
                     .flex_wrap()
                     .gap_1p5()
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("icon-{for_settings}-auto")))
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .bg(rgb(if selected == "auto" || selected.is_empty() { 0x1e3a5f } else { BG_INPUT }))
-                            .border_1()
-                            .border_color(rgb(if selected == "auto" || selected.is_empty() { ACCENT_BLUE } else { BORDER }))
-                            .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if for_settings {
-                                    this.cfg_icon = "auto".to_string();
-                                } else {
-                                    this.form_icon = "auto".to_string();
-                                }
-                                cx.notify();
-                            }))
-                            .child("RM Iniciales"),
-                    )
                     .children(ICON_PRESETS.iter().map(|(key, label)| {
                         let k = (*key).to_string();
                         let active = selected == *key;
                         div()
                             .id(SharedString::from(format!("icon-{for_settings}-{key}")))
-                            .px_2()
+                            .px_2p5()
                             .py_1()
                             .rounded_md()
                             .cursor_pointer()
                             .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
                             .border_1()
                             .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
                             .text_xs()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if for_settings {
                                     this.cfg_icon = k.clone();
@@ -4086,7 +4063,12 @@ impl RocaBuzonApp {
                                 }
                                 cx.notify();
                             }))
-                            .child(format!("{}  {label}", device_badge_code(key)))
+                            .child(icon_svg(
+                                key,
+                                14.0,
+                                if active { 0x93c5fd } else { TEXT_SECONDARY },
+                            ))
+                            .child(*label)
                     })),
             )
     }
