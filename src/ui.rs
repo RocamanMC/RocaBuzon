@@ -1738,9 +1738,12 @@ impl RocaBuzonApp {
                                             .child(
                                                 div()
                                                     .id("mode-inbox")
-                                                    .px_3()
+                                                    .px_2p5()
                                                     .py_1()
                                                     .rounded_sm()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .whitespace_nowrap()
@@ -1759,14 +1762,26 @@ impl RocaBuzonApp {
                                                         this.main_mode = MainViewMode::Inbox;
                                                         cx.notify();
                                                     }))
+                                                    .child(icon_svg(
+                                                        "box",
+                                                        13.0,
+                                                        if self.main_mode == MainViewMode::Inbox {
+                                                            TEXT_PRIMARY
+                                                        } else {
+                                                            TEXT_MUTED
+                                                        },
+                                                    ))
                                                     .child("Buzón"),
                                             )
                                             .child(
                                                 div()
                                                     .id("mode-chat")
-                                                    .px_3()
+                                                    .px_2p5()
                                                     .py_1()
                                                     .rounded_sm()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .whitespace_nowrap()
@@ -1788,8 +1803,41 @@ impl RocaBuzonApp {
                                                         this.focus_handle.focus(window, cx);
                                                         cx.notify();
                                                     }))
+                                                    .child(icon_svg(
+                                                        "chat",
+                                                        13.0,
+                                                        if self.main_mode == MainViewMode::Chat {
+                                                            TEXT_PRIMARY
+                                                        } else {
+                                                            TEXT_MUTED
+                                                        },
+                                                    ))
                                                     .child("Chat"),
                                             ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-sync")
+                                            .w(px(32.0))
+                                            .h(px(32.0))
+                                            .rounded_md()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(|s| {
+                                                s.bg(rgb(BG_CARD_HOVER))
+                                                    .border_color(rgb(ACCENT_EMERALD))
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.core.sync_now();
+                                                this.core.set_event("Buscando pendientes en la red...");
+                                                this.refresh(cx);
+                                            }))
+                                            .child(icon_svg("refresh", 15.0, ACCENT_EMERALD)),
                                     )
                                     .child(
                                         div()
@@ -1811,26 +1859,29 @@ impl RocaBuzonApp {
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_settings_modal(window, cx);
                                             }))
-                                            .child(icon_svg("settings", 16.0, TEXT_SECONDARY)),
+                                            .child(icon_svg("settings", 15.0, TEXT_SECONDARY)),
                                     ),
                             ),
                     )
-                    // Row 2: Action buttons toolbar (never overlaps title!)
+                    // Row 2: Compact single-line action buttons with SVG icons + labels
                     .child(
                         div()
                             .w_full()
                             .flex()
-                            .flex_wrap()
+                            .flex_nowrap()
                             .items_center()
                             .gap_2()
                             .child(
                                 div()
                                     .id("btn-send-file")
                                     .px_3()
-                                    .py_2()
+                                    .py_1p5()
                                     .rounded_md()
                                     .bg(rgb(ACCENT_BLUE))
-                                    .text_sm()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(0xffffff))
                                     .cursor_pointer()
@@ -1839,18 +1890,23 @@ impl RocaBuzonApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.pick_and_send_files(cx);
                                     }))
+                                    .child(icon_svg("file", 14.0, 0xffffff))
                                     .child("Archivo"),
                             )
                             .child(
                                 div()
                                     .id("btn-send-folder")
                                     .px_3()
-                                    .py_2()
+                                    .py_1p5()
                                     .rounded_md()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
                                     .border_color(rgb(BORDER))
-                                    .text_sm()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(ACCENT_AMBER))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
@@ -1858,18 +1914,23 @@ impl RocaBuzonApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.pick_and_send_folder(cx);
                                     }))
+                                    .child(icon_svg("folder", 14.0, ACCENT_AMBER))
                                     .child("Carpeta"),
                             )
                             .child(
                                 div()
                                     .id("btn-send-msg")
                                     .px_3()
-                                    .py_2()
+                                    .py_1p5()
                                     .rounded_md()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
                                     .border_color(rgb(BORDER))
-                                    .text_sm()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(ACCENT_EMERALD))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
@@ -1877,18 +1938,23 @@ impl RocaBuzonApp {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_message_modal(window, cx);
                                     }))
+                                    .child(icon_svg("chat", 14.0, ACCENT_EMERALD))
                                     .child("Texto"),
                             )
                             .child(
                                 div()
                                     .id("btn-paste")
                                     .px_3()
-                                    .py_2()
+                                    .py_1p5()
                                     .rounded_md()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
                                     .border_color(rgb(BORDER))
-                                    .text_sm()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(0xa78bfa))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
@@ -1896,39 +1962,23 @@ impl RocaBuzonApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.paste_from_clipboard(cx);
                                     }))
+                                    .child(icon_svg("clipboard", 14.0, 0xa78bfa))
                                     .child("Pegar"),
                             )
                             .child(
                                 div()
-                                    .id("btn-sync")
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_md()
-                                    .bg(rgb(BG_CARD))
-                                    .border_1()
-                                    .border_color(rgb(BORDER))
-                                    .text_sm()
-                                    .text_color(rgb(ACCENT_EMERALD))
-                                    .cursor_pointer()
-                                    .whitespace_nowrap()
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.core.sync_now();
-                                        this.core.set_event("Buscando pendientes en la red...");
-                                        this.refresh(cx);
-                                    }))
-                                    .child("↻"),
-                            )
-                            .child(
-                                div()
                                     .id("btn-open-downloads")
-                                    .px_2p5()
-                                    .py_2()
+                                    .px_3()
+                                    .py_1p5()
                                     .rounded_md()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
                                     .border_color(rgb(BORDER))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
                                     .text_xs()
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
@@ -1938,6 +1988,7 @@ impl RocaBuzonApp {
                                         let _ = std::fs::create_dir_all(&dir);
                                         open_in_file_manager(&dir);
                                     }))
+                                    .child(icon_svg("download", 14.0, TEXT_SECONDARY))
                                     .child("Descargas"),
                             ),
                     ),
@@ -2017,6 +2068,9 @@ impl RocaBuzonApp {
                                         .bg(rgb(BG_INPUT))
                                         .border_1()
                                         .border_color(rgb(BORDER))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
                                         .text_xs()
                                         .text_color(rgb(TEXT_SECONDARY))
                                         .cursor_pointer()
@@ -2030,6 +2084,7 @@ impl RocaBuzonApp {
                                             let _ = this.core.clear_history();
                                             this.refresh(cx);
                                         }))
+                                        .child(icon_svg("trash", 12.0, TEXT_SECONDARY))
                                         .child("Limpiar"),
                                 )
                             })
@@ -2038,10 +2093,13 @@ impl RocaBuzonApp {
                                     .id("search-box")
                                     .w(px(195.0))
                                     .min_w(px(130.0))
-                                    .px_3()
+                                    .px_2p5()
                                     .py_1p5()
                                     .rounded_md()
                                     .overflow_hidden()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
                                     .bg(rgb(BG_INPUT))
                                     .border_1()
                                     .border_color(rgb(if search_focused {
@@ -2059,9 +2117,11 @@ impl RocaBuzonApp {
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.active_field = Some(ActiveField::Search);
+                                        this.cursor_blink_on = true;
                                         this.focus_handle.focus(window, cx);
                                         cx.notify();
                                     }))
+                                    .child(icon_svg("search", 12.0, TEXT_MUTED))
                                     .child(search_display),
                             ),
                     ),

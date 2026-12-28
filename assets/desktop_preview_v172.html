@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RocaBuzon Desktop — Vista con iconos SVG + texto</title>
+<style>
+  :root {
+    --bg-main: #0b0f14;
+    --bg-side: #0f151d;
+    --bg-card: #121a24;
+    --bg-hover: #192331;
+    --bg-input: #0d131b;
+    --border-c: #1d2735;
+    --text-1: #e8edf5;
+    --text-2: #93a3b8;
+    --text-3: #5d6d82;
+    --blue: #3b82f6;
+    --blue-h: #2563eb;
+    --emerald: #10b981;
+    --amber: #f59e0b;
+    --violet: #a78bfa;
+    --rose: #e55b73;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--foreground, var(--text-1));
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .controls-label {
+    font-size: 12px;
+    color: var(--muted-foreground, var(--text-2));
+    font-weight: 600;
+  }
+  .seg {
+    display: inline-flex;
+    background: var(--bg-input);
+    border: 1px solid var(--border-c);
+    border-radius: 8px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .seg button.active {
+    background: #1e3a5f;
+    color: var(--text-1);
+  }
+
+  /* App window frame (scaled cleanly to reply width) */
+  .window {
+    background: var(--bg-main);
+    border: 1px solid var(--border-c);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .titlebar {
+    height: 30px;
+    background: #090d12;
+    border-bottom: 1px solid var(--border-c);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+  }
+  .tb-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11px;
+    color: var(--text-2);
+  }
+  .tb-left img { width: 15px; height: 15px; object-fit: contain; }
+  .tb-btns {
+    display: flex;
+    gap: 12px;
+    color: var(--text-3);
+    font-size: 11px;
+  }
+
+  .app {
+    display: flex;
+    min-height: 460px;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: 196px;
+    flex-shrink: 0;
+    background: var(--bg-side);
+    border-right: 1px solid var(--border-c);
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 2px 2px 4px;
+  }
+  .brand img {
+    width: 32px;
+    height: 32px;
+    object-fit: contain;
+  }
+  .brand-name { font-size: 13px; font-weight: 700; color: var(--text-1); }
+  .brand-sub { font-size: 10px; color: var(--emerald); }
+
+  .me-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-c);
+    border-radius: 9px;
+    padding: 9px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .me-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background: #1e3a5f;
+    color: #60a5fa;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .me-meta { min-width: 0; }
+  .me-label { font-size: 9px; color: var(--text-3); }
+  .me-name { font-size: 12px; font-weight: 700; color: var(--text-1); }
+  .me-ip { font-size: 9.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .me-vpn { font-size: 9.5px; color: var(--blue); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 2px 0;
+  }
+  .sec-title { font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--text-3); }
+  .btn-mini {
+    background: var(--blue);
+    color: #fff;
+    border: 0;
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: 10px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .btn-mini.ghost {
+    background: var(--bg-card);
+    border: 1px solid var(--border-c);
+    color: var(--text-2);
+  }
+
+  .peer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    gap: 6px;
+  }
+  .peer.active {
+    background: #1e2b42;
+    border-color: var(--blue);
+  }
+  .peer-l { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .peer-ico {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: #182538;
+    border: 1px solid var(--border-c);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #60a5fa;
+    flex-shrink: 0;
+  }
+  .peer-name { font-size: 11.5px; color: var(--text-1); font-weight: 600; display: flex; align-items: center; gap: 4px; }
+  .dot { width: 6px; height: 6px; border-radius: 99px; background: var(--emerald); display: inline-block; }
+  .peer-sub { font-size: 9.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge-n { font-size: 10px; color: var(--text-3); }
+
+  /* Main area */
+  .main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-main);
+  }
+  .topbar {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-c);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .top-row1 {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .title { font-size: 16px; font-weight: 700; color: var(--text-1); }
+  .subtitle { font-size: 10.5px; color: var(--text-3); }
+  .top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-c);
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Toolbar WITH icons + text (LocalSend style) */
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .act {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border-c);
+    background: var(--bg-card);
+    color: var(--text-1);
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .act.primary {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #fff;
+  }
+  .act.amber { color: var(--amber); }
+  .act.emerald { color: var(--emerald); }
+  .act.violet { color: var(--violet); }
+  .act.muted { color: var(--text-2); }
+
+  /* Filter row */
+  .filters {
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border-c);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip {
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    background: var(--bg-card);
+    border: 1px solid var(--border-c);
+    color: var(--text-2);
+  }
+  .chip.active {
+    background: #1e3a5f;
+    border-color: var(--blue);
+    color: var(--text-1);
+    font-weight: 600;
+  }
+  .f-right { display: flex; align-items: center; gap: 6px; }
+  .btn-clear {
+    background: var(--bg-input);
+    border: 1px solid var(--border-c);
+    color: var(--text-2);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .search {
+    background: var(--bg-input);
+    border: 1px solid var(--border-c);
+    color: var(--text-3);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 120px;
+  }
+
+  /* Body */
+  .body {
+    flex: 1;
+    padding: 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+
+  /* Empty state radar */
+  .empty-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-c);
+    border-radius: 12px;
+    padding: 26px 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    text-align: center;
+    margin-top: 8px;
+  }
+  .radar {
+    position: relative;
+    width: 156px;
+    height: 156px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .wave {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 78px;
+    height: 78px;
+    border-radius: 999px;
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .wave.w1 {
+    border: 2px solid var(--blue);
+    animation: pulse 2.6s ease-out infinite;
+  }
+  .wave.w2 {
+    border: 2px solid var(--emerald);
+    animation: pulse 2.6s ease-out 1.3s infinite;
+  }
+  @keyframes pulse {
+    0% { transform: translate(-50%, -50%) scale(0.95); opacity: 0.65; }
+    100% { transform: translate(-50%, -50%) scale(2.05); opacity: 0; }
+  }
+  .radar img {
+    width: 76px;
+    height: 76px;
+    object-fit: contain;
+    position: relative;
+    z-index: 2;
+  }
+  .empty-title { font-size: 14px; font-weight: 700; color: var(--text-1); }
+  .empty-sub { font-size: 11px; color: var(--text-3); max-width: 340px; }
+
+  /* Sample items */
+  .item {
+    background: var(--bg-card);
+    border: 1px solid var(--border-c);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .item-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .item-ico {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border: 1px solid var(--border-c);
+  }
+  .item-title { font-size: 12.5px; font-weight: 600; color: var(--text-1); }
+  .item-meta { font-size: 10.5px; color: var(--text-3); }
+  .item-r { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .pill {
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+  }
+  .btn-sm {
+    background: #253042;
+    color: var(--text-1);
+    border: 0;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 10.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .btn-sm.blue { background: #1e3a5f; color: #60a5fa; }
+  .btn-sm.green { background: #12352c; color: var(--emerald); }
+
+  /* Status bar */
+  .statusbar {
+    padding: 6px 14px;
+    background: var(--bg-side);
+    border-top: 1px solid var(--border-c);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--text-3);
+  }
+
+  /* Comparison note */
+  .compare {
+    margin-top: 10px;
+    background: var(--bg-side);
+    border: 1px solid var(--border-c);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .cmp-box h4 {
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-3);
+    margin-bottom: 6px;
+  }
+  .cmp-row { display: flex; flex-wrap: wrap; gap: 4px; }
+  .hidden { display: none !important; }
+  svg { flex-shrink: 0; }
+</style>
+</head>
+<body>
+  <div class="controls">
+    <span class="controls-label">Propuesta con iconos SVG + texto en Windows (estilo LocalSend)</span>
+    <div class="seg">
+      <button id="tab-empty" class="active" onclick="setMode('empty')">Buzón vacío</button>
+      <button id="tab-items" onclick="setMode('items')">Con elementos</button>
+    </div>
+  </div>
+
+  <div class="window">
+    <div class="titlebar">
+      <div class="tb-left">
+        <img src="E:/anti/RocaBuzon/assets/rocabuzon_mailbox.png" alt="RocaBuzon" />
+        <span>RocaBuzon</span>
+      </div>
+      <div class="tb-btns"><span>─</span><span>□</span><span>×</span></div>
+    </div>
+
+    <div class="app">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <div class="brand">
+          <img src="E:/anti/RocaBuzon/assets/rocabuzon_mailbox.png" alt="RocaBuzon" />
+          <div>
+            <div class="brand-name">RocaBuzon</div>
+            <div class="brand-sub">● P2P Wi-Fi + VPN</div>
+          </div>
+        </div>
+
+        <div class="me-card">
+          <div class="me-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+          </div>
+          <div class="me-meta">
+            <div class="me-label">Este equipo</div>
+            <div class="me-name">ROCAPC</div>
+            <div class="me-ip">LAN: 192.168.1.x:42778</div>
+            <div class="me-vpn">VPN: 100.x.y.z:42778</div>
+          </div>
+        </div>
+
+        <div class="sec-head">
+          <span class="sec-title">DISPOSITIVOS</span>
+          <button class="btn-mini">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            Añadir
+          </button>
+        </div>
+
+        <div class="peer active">
+          <div class="peer-l">
+            <div class="peer-ico">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            </div>
+            <div class="peer-name">Todos los equipos</div>
+          </div>
+          <span class="badge-n" id="total-count">0</span>
+        </div>
+
+        <div class="peer">
+          <div class="peer-l">
+            <div class="peer-ico" style="color: var(--emerald)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="2"/><circle cx="12" cy="18" r="1"/></svg>
+            </div>
+            <div style="min-width:0">
+              <div class="peer-name"><span class="dot"></span>RocaMovil</div>
+              <div class="peer-sub">Wi-Fi · VPN</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sec-head" style="margin-top:6px">
+          <span class="sec-title">GRUPOS</span>
+          <button class="btn-mini ghost">+ Grupo</button>
+        </div>
+      </aside>
+
+      <!-- Main -->
+      <section class="main">
+        <header class="topbar">
+          <div class="top-row1">
+            <div>
+              <div class="title">Buzón general</div>
+              <div class="subtitle">Envíos instantáneos online y cola offline si el equipo está apagado.</div>
+            </div>
+            <div class="top-right">
+              <div class="seg">
+                <button class="active">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+                  Buzón
+                </button>
+                <button>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                  Chat
+                </button>
+              </div>
+              <button class="icon-btn" title="Ajustes">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09c-.658.003-1.25.396-1.51 1z"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <button class="act primary">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+              Archivo
+            </button>
+            <button class="act amber">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              Carpeta
+            </button>
+            <button class="act emerald">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8M8 13h5"/></svg>
+              Texto
+            </button>
+            <button class="act violet">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>
+              Pegar
+            </button>
+            <button class="act emerald">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              Refrescar
+            </button>
+            <button class="act muted">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              Descargas
+            </button>
+          </div>
+        </header>
+
+        <div class="filters">
+          <div class="chips">
+            <span class="chip active">Todos</span>
+            <span class="chip">En cola</span>
+            <span class="chip">Entregados</span>
+            <span class="chip">Recibidos</span>
+            <span class="chip">Enviados</span>
+          </div>
+          <div class="f-right">
+            <button id="clear-btn" class="btn-clear hidden">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+              Limpiar
+            </button>
+            <div class="search">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              Filtrar...
+            </div>
+          </div>
+        </div>
+
+        <!-- Empty View -->
+        <div id="view-empty" class="body">
+          <div class="empty-card">
+            <div class="radar">
+              <div class="wave w1"></div>
+              <div class="wave w2"></div>
+              <img src="E:/anti/RocaBuzon/assets/rocabuzon_mailbox.png" alt="RocaBuzon" />
+            </div>
+            <div class="empty-title">Buzón listo — esperando archivos</div>
+            <div class="empty-sub">Arrastra archivos o carpetas aquí, o usa los botones con icono de arriba.</div>
+          </div>
+        </div>
+
+        <!-- Items View -->
+        <div id="view-items" class="body hidden">
+          <div class="item">
+            <div class="item-l">
+              <div class="item-ico" style="background:#2a2415;color:var(--amber)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+              </div>
+              <div>
+                <div class="item-title">Proyecto/src/main.rs</div>
+                <div class="item-meta">Para: RocaMovil · Sin ZIP · 14.2 KB · hace 1 min</div>
+              </div>
+            </div>
+            <div class="item-r">
+              <span class="pill" style="background:#11362c;color:var(--emerald)">Entregado</span>
+              <button class="btn-sm">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                Abrir
+              </button>
+            </div>
+          </div>
+
+          <div class="item">
+            <div class="item-l">
+              <div class="item-ico" style="background:#162f4f;color:#60a5fa">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-6 6-2-2-5 5"/></svg>
+              </div>
+              <div>
+                <div class="item-title">Foto_20261228.jpg</div>
+                <div class="item-meta">De: RocaMovil · 2.4 MB · hace 3 min</div>
+              </div>
+            </div>
+            <div class="item-r">
+              <span class="pill" style="background:#162f4f;color:#60a5fa">Recibido</span>
+              <button class="btn-sm blue">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                Ver foto
+              </button>
+            </div>
+          </div>
+
+          <div class="item">
+            <div class="item-l">
+              <div class="item-ico" style="background:#18344c;color:#38bdf8">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              </div>
+              <div>
+                <div class="item-title">https://github.com/RocamanMC/RocaBuzon</div>
+                <div class="item-meta">De: RocaMovil · Enlace · hace 5 min</div>
+              </div>
+            </div>
+            <div class="item-r">
+              <button class="btn-sm green">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                Copiar
+              </button>
+              <button class="btn-sm blue">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></svg>
+                Abrir
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <footer class="statusbar">
+          <span>Buzón P2P listo (Wi-Fi + VPN)</span>
+          <span>Modo reposo ultraligero (0 pendientes)</span>
+        </footer>
+      </section>
+    </div>
+  </div>
+
+  <div class="compare">
+    <div class="cmp-box">
+      <h4>Ahora (solo texto)</h4>
+      <div class="cmp-row">
+        <span class="act primary" style="height:26px;font-size:10.5px">Archivo</span>
+        <span class="act amber" style="height:26px;font-size:10.5px">Carpeta</span>
+        <span class="act emerald" style="height:26px;font-size:10.5px">Texto</span>
+        <span class="act violet" style="height:26px;font-size:10.5px">Pegar</span>
+        <span class="act emerald" style="height:26px;font-size:10.5px">↻</span>
+        <span class="act muted" style="height:26px;font-size:10.5px">Descargas</span>
+      </div>
+    </div>
+    <div class="cmp-box">
+      <h4>Propuesta (icono SVG + texto)</h4>
+      <div class="cmp-row">
+        <span class="act primary" style="height:26px;font-size:10.5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>Archivo</span>
+        <span class="act amber" style="height:26px;font-size:10.5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Carpeta</span>
+        <span class="act emerald" style="height:26px;font-size:10.5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Texto</span>
+        <span class="act violet" style="height:26px;font-size:10.5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg>Pegar</span>
+        <span class="act emerald" style="height:26px;font-size:10.5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>Refrescar</span>
+        <span class="act muted" style="height:26px;font-size:10.5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>Descargas</span>
+      </div>
+    </div>
+  </div>
+
+<script>
+  function setMode(mode) {
+    const empty = mode === 'empty';
+    document.getElementById('tab-empty').classList.toggle('active', empty);
+    document.getElementById('tab-items').classList.toggle('active', !empty);
+    document.getElementById('view-empty').classList.toggle('hidden', !empty);
+    document.getElementById('view-items').classList.toggle('hidden', empty);
+    document.getElementById('clear-btn').classList.toggle('hidden', empty);
+    document.getElementById('total-count').textContent = empty ? '0' : '3';
+  }
+</script>
+</body>
+</html>
