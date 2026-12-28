@@ -40,18 +40,82 @@ import com.rocaman.rocabuzon.R
 import com.rocaman.rocabuzon.data.*
 import java.io.File
 
-private val BgMain = Color(0xFF0B0F14)
-private val BgSidebar = Color(0xFF10161F)
-private val BgCard = Color(0xFF141C27)
-private val BgInput = Color(0xFF0E141C)
-private val BorderCol = Color(0xFF1F2A38)
-private val TextPrimary = Color(0xFFE8EDF5)
-private val TextSecondary = Color(0xFF93A3B8)
-private val TextMuted = Color(0xFF5D6D82)
-private val AccentBlue = Color(0xFF3B82F6)
+private var BgMain by mutableStateOf(Color(0xFF081622))
+private var BgSidebar by mutableStateOf(Color(0xFF062428))
+private var BgCard by mutableStateOf(Color(0xFF0D2332))
+private var BgInput by mutableStateOf(Color(0xFF091A26))
+private var BorderCol by mutableStateOf(Color(0xFF1C5C72))
+private var TextPrimary by mutableStateOf(Color(0xFFE8F8FC))
+private var TextSecondary by mutableStateOf(Color(0xFF82BECE))
+private var TextMuted by mutableStateOf(Color(0xFF5C96A8))
+private var AccentBlue by mutableStateOf(Color(0xFF10D694))
 private val AccentEmerald = Color(0xFF10B981)
 private val AccentAmber = Color(0xFFF59E0B)
 private val AccentRose = Color(0xFFE55B73)
+
+private val THEME_OPTIONS = listOf(
+    Triple("turquesa", "Turquesa", Color(0xFF10D694)),
+    Triple("ambar", "Ámbar", Color(0xFFF59E0B)),
+    Triple("azul", "Azul", Color(0xFF3B82F6)),
+    Triple("esmeralda", "Esmeralda", Color(0xFF10B981))
+)
+
+private fun normalizeThemeId(id: String): String = when (id) {
+    "esmeralda", "verde_roca" -> "esmeralda"
+    "ambar" -> "ambar"
+    "azul" -> "azul"
+    "turquesa", "rocarust" -> "turquesa"
+    else -> "turquesa"
+}
+
+private fun applyTheme(id: String) {
+    when (normalizeThemeId(id)) {
+        "esmeralda" -> {
+            BgMain = Color(0xFF111315)
+            BgSidebar = Color(0xFF15181B)
+            BgCard = Color(0xFF1C2025)
+            BgInput = Color(0xFF13161A)
+            BorderCol = Color(0xFF2A3038)
+            TextPrimary = Color(0xFFF1F3F5)
+            TextSecondary = Color(0xFFA0A8B4)
+            TextMuted = Color(0xFF6C7482)
+            AccentBlue = Color(0xFF10B981)
+        }
+        "ambar" -> {
+            BgMain = Color(0xFF141210)
+            BgSidebar = Color(0xFF181512)
+            BgCard = Color(0xFF211D19)
+            BgInput = Color(0xFF161310)
+            BorderCol = Color(0xFF332C25)
+            TextPrimary = Color(0xFFF6F2EC)
+            TextSecondary = Color(0xFFB5ABA0)
+            TextMuted = Color(0xFF7C7267)
+            AccentBlue = Color(0xFFF59E0B)
+        }
+        "azul" -> {
+            BgMain = Color(0xFF0B0F14)
+            BgSidebar = Color(0xFF0F151D)
+            BgCard = Color(0xFF121A24)
+            BgInput = Color(0xFF0D131B)
+            BorderCol = Color(0xFF1D2735)
+            TextPrimary = Color(0xFFE8EDF5)
+            TextSecondary = Color(0xFF93A3B8)
+            TextMuted = Color(0xFF5D6D82)
+            AccentBlue = Color(0xFF3B82F6)
+        }
+        else -> {
+            BgMain = Color(0xFF081622)
+            BgSidebar = Color(0xFF062428)
+            BgCard = Color(0xFF0D2332)
+            BgInput = Color(0xFF091A26)
+            BorderCol = Color(0xFF1C5C72)
+            TextPrimary = Color(0xFFE8F8FC)
+            TextSecondary = Color(0xFF82BECE)
+            TextMuted = Color(0xFF5C96A8)
+            AccentBlue = Color(0xFF10D694)
+        }
+    }
+}
 
 sealed class PendingPayload {
     data class Files(val uris: List<Uri>) : PendingPayload()
@@ -91,6 +155,10 @@ fun RocaBuzonScreen(
     onUpdateConfig: (AppConfig) -> Unit,
     onForceExit: () -> Unit
 ) {
+    val activeTheme = normalizeThemeId(snapshot.config.theme)
+    LaunchedEffect(activeTheme) { applyTheme(activeTheme) }
+    applyTheme(activeTheme)
+
     var currentTab by remember { mutableIntStateOf(0) } // 0 = Buzón, 1 = Equipos
     var selectedContactId by remember { mutableStateOf<String?>(null) }
     var statusFilter by remember { mutableStateOf(StatusFilter.All) }
@@ -1140,6 +1208,59 @@ fun RocaBuzonScreen(
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    Text("TEMA VISUAL", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(BgCard)
+                            .border(1.dp, BorderCol, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            THEME_OPTIONS.forEach { (themeId, label, swatch) ->
+                                val selected = normalizeThemeId(snapshot.config.theme) == themeId
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) BgInput else Color.Transparent)
+                                        .border(
+                                            width = if (selected) 2.dp else 1.dp,
+                                            color = if (selected) swatch else BorderCol,
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            applyTheme(themeId)
+                                            onUpdateConfig(snapshot.config.copy(theme = themeId))
+                                        }
+                                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch)
+                                    )
+                                    Text(
+                                        label,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Text("IDENTIDAD", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
                     Column(
                         modifier = Modifier
@@ -2594,10 +2715,10 @@ private fun ChatTabContent(
                                 .padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            if (!isOut && chatContactId == null) {
+                            if (chatContactId == null) {
                                 Text(
-                                    item.peerName,
-                                    color = AccentEmerald,
+                                    if (isOut) "→ ${item.peerName}" else item.peerName,
+                                    color = if (isOut) AccentBlue else AccentEmerald,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )

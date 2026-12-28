@@ -484,6 +484,21 @@ impl StatusFilter {
 }
 
 #[derive(Debug, Clone)]
+pub struct TransferProgress {
+    pub item_id: String,
+    pub title: String,
+    pub transferred: u64,
+    pub total: u64,
+    pub outgoing: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdateInfo {
+    pub version: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct AppSnapshot {
     pub config: AppConfig,
     pub contacts: Vec<Contact>,
@@ -493,7 +508,10 @@ pub struct AppSnapshot {
     pub local_ip: String,
     pub tailscale_ip: Option<String>,
     pub last_event: Option<String>,
+    pub network_error: Option<String>,
     pub sync_in_progress: bool,
+    pub active_transfers: HashMap<String, TransferProgress>,
+    pub update_available: Option<UpdateInfo>,
 }
 
 /// Mensajes del protocolo P2P sobre TCP (línea JSON seguida opcionalmente de bytes binarios).

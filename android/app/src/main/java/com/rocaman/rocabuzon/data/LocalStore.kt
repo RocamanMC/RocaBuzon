@@ -47,7 +47,8 @@ class LocalStore(private val context: Context) {
                 refreshIntervalSecs = j.optInt("refresh_interval_secs", 2),
                 receiveMode = j.optString("receive_mode", "auto").ifBlank { "auto" },
                 notificationsEnabled = j.optBoolean("notifications_enabled", true),
-                downloadSubfolder = j.optString("download_subfolder", "RocaBuzon").ifBlank { "RocaBuzon" }
+                downloadSubfolder = j.optString("download_subfolder", "RocaBuzon").ifBlank { "RocaBuzon" },
+                theme = j.optString("theme", "turquesa").ifBlank { "turquesa" }
             )
         }.getOrElse { AppConfig() }
     }
@@ -67,6 +68,7 @@ class LocalStore(private val context: Context) {
             put("receive_mode", cfg.receiveMode)
             put("notifications_enabled", cfg.notificationsEnabled)
             put("download_subfolder", cfg.downloadSubfolder)
+            put("theme", cfg.theme)
         }
         writeAtomic(configFile, j.toString(2))
     }

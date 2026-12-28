@@ -12,6 +12,10 @@
       <img src="https://img.shields.io/badge/Descargar_Windows-.exe-3B82F6?style=for-the-badge&logo=windows&logoColor=white" alt="Descargar para Windows (.exe)" />
     </a>
     &nbsp;
+    <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/RocaBuzon-linux-x86_64">
+      <img src="https://img.shields.io/badge/Descargar_Linux-x86__64-F59E0B?style=for-the-badge&logo=linux&logoColor=white" alt="Descargar para Linux (x86_64)" />
+    </a>
+    &nbsp;
     <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/RocaBuzon.apk">
       <img src="https://img.shields.io/badge/Descargar_Android-.apk-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Descargar para Android (.apk)" />
     </a>
@@ -43,6 +47,7 @@
 
 ## Características
 
+- **Multiplataforma:** **Windows**, **Linux** (Wayland/X11, `xdg-open`, `notify-send`, `~/.config/autostart`) y **Android**.
 - **P2P sin servidor central:** cada equipo guarda su propia cola de salida y entrega al instante cuando el destinatario se conecta.
 - **Wi-Fi (LAN) + VPN:** funciona tanto en la misma red local (descubrimiento automático por UDP `42777`) como a través de VPN (`Tailscale`, `ZeroTier`, `WireGuard`, etc.) guardando ambas IPs por dispositivo sin sobrescribirse.
 - **Flujo estilo LocalSend:** primero eliges **Archivo**, **Carpeta** (se envía archivo por archivo sin `.zip`, recreando la estructura real), **Texto** o **Pegar**, y luego eliges a qué equipo enviárselo.
@@ -50,8 +55,9 @@
 - **Compartir desde Android:** usa **Compartir → RocaBuzon** desde Galería, Chrome, WhatsApp o cualquier app.
 - **Copiar texto, abrir enlaces y visor de fotos:** botón **Copiar** en mensajes, **Abrir enlace** automático para URLs y **Ver foto** integrado para imágenes (`PNG`, `JPG`, `WEBP`, `GIF`, `BMP`).
 - **Grupos y seguridad (VLAN + PIN):** agrupa destinatarios con entrega independiente por persona, protege tu red con Subred/VLAN + PIN (hash SHA-256) y aviso al cerrar si hay envíos pendientes.
-- **Personalización:** 24 iconos diferentes, nombres personalizados y filtros por dispositivo y estado.
-- **Integridad y bajo consumo:** streaming TCP (`42778`) con verificación **SHA-256** y confirmación **ACK**.
+- **Personalización:** 4 temas visuales (**Turquesa**, **Ámbar**, **Azul** y **Esmeralda**), 24 iconos diferentes, nombres personalizados y filtros por dispositivo y estado.
+- **Integridad y bajo consumo:** streaming TCP (`42778`) con verificación **SHA-256**, confirmación **ACK**, progreso real y botones **Cancelar / Reintentar**.
+- **Actualizaciones:** comprobador automático en Windows (GitHub Releases) y soporte **RocaStore** en Android.
 
 ## Puertos usados
 
@@ -69,6 +75,16 @@
 cargo build --release
 ```
 El ejecutable portable se genera en `target\release\RocaBuzon.exe`.
+
+### Linux (Rust + GPUI)
+```bash
+sudo apt install pkg-config cmake libssl-dev libxkbcommon-dev libxkbcommon-x11-dev \
+  libwayland-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+  libxcb-randr0-dev libfontconfig1-dev libfreetype6-dev libvulkan-dev libgtk-3-dev libasound2-dev
+cargo build --release
+chmod +x target/release/RocaBuzon
+```
+El binario portable se genera en `target/release/RocaBuzon` (y también se compila automáticamente en GitHub Actions como `RocaBuzon-linux-x86_64`).
 
 ### Android (Kotlin + Jetpack Compose)
 ```powershell

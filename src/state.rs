@@ -1,9 +1,10 @@
 use crate::model::{
     AppConfig, AppSnapshot, Contact, DeviceGroup, DiscoveredPeer, ItemDirection, ItemKind,
-    ItemStatus, NetCommand, QueueItem, now_unix,
+    ItemStatus, NetCommand, NetEvent, QueueItem, UpdateInfo, now_unix,
 };
 use crate::store::{LocalStore, sha256_bytes, sha256_file};
 use anyhow::{Context, Result};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
@@ -16,6 +17,7 @@ pub struct SharedCore {
 pub struct CoreInner {
     pub store: LocalStore,
     pub snapshot: AppSnapshot,
+    pub cancelled_items: HashSet<String>,
 }
 
 impl SharedCore {
@@ -68,11 +70,18 @@ impl SharedCore {
             local_ip,
             tailscale_ip,
             last_event: Some(ready_msg),
+            network_error: None,
             sync_in_progress: false,
+            active_transfers: Default::default(),
+            update_available: None,
         };
 
         Ok(Self {
-            inner: Arc::new(Mutex::new(CoreInner { store, snapshot })),
+            inner: Arc::new(Mutex::new(CoreInner {
+                store,
+                snapshot,
+                cancelled_items: HashSet::new(),
+            })),
             net_tx,
         })
     }
@@ -367,8 +376,45 @@ impl SharedCore {
 
     pub fn delete_item(&self, item_id: &str) -> Result<()> {
         let mut g = self.inner.lock().unwrap();
+        g.cancelled_items.insert(item_id.to_string());
+        g.snapshot.active_transfers.remove(item_id);
         g.snapshot.items.retain(|i| i.id != item_id);
         g.store.save_queue(&g.snapshot.items)?;
+        Ok(())
+    }
+
+    pub fn cancel_item(&self, item_id: &str) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        g.cancelled_items.insert(item_id.to_string());
+        g.snapshot.active_transfers.remove(item_id);
+        if let Some(item) = g.snapshot.items.iter_mut().find(|i| i.id == item_id) {
+            if item.direction == ItemDirection::Outgoing
+                && matches!(item.status, ItemStatus::Pending | ItemStatus::Transferring)
+            {
+                item.status = ItemStatus::Failed;
+                item.error = Some("Cancelado por el usuario".to_string());
+                item.updated_at = now_unix();
+            }
+        }
+        g.snapshot.last_event = Some("Transferencia cancelada".to_string());
+        g.store.save_queue(&g.snapshot.items)?;
+        Ok(())
+    }
+
+    pub fn retry_item(&self, item_id: &str) -> Result<()> {
+        let mut g = self.inner.lock().unwrap();
+        g.cancelled_items.remove(item_id);
+        if let Some(item) = g.snapshot.items.iter_mut().find(|i| i.id == item_id) {
+            if item.direction == ItemDirection::Outgoing {
+                item.status = ItemStatus::Pending;
+                item.error = None;
+                item.updated_at = now_unix();
+            }
+        }
+        g.snapshot.last_event = Some("Reintentando envío…".to_string());
+        g.store.save_queue(&g.snapshot.items)?;
+        drop(g);
+        let _ = self.net_tx.send(NetCommand::WakeUp);
         Ok(())
     }
 
@@ -386,19 +432,6 @@ impl SharedCore {
             "No hay elementos completados para limpiar".to_string()
         });
         Ok(removed)
-    }
-
-    pub fn retry_item(&self, item_id: &str) -> Result<()> {
-        let mut g = self.inner.lock().unwrap();
-        if let Some(item) = g.snapshot.items.iter_mut().find(|i| i.id == item_id) {
-            item.status = ItemStatus::Pending;
-            item.error = None;
-            item.updated_at = now_unix();
-        }
-        g.store.save_queue(&g.snapshot.items)?;
-        drop(g);
-        let _ = self.net_tx.send(NetCommand::WakeUp);
-        Ok(())
     }
 
     pub fn update_config(&self, cfg: AppConfig) -> Result<()> {
@@ -509,7 +542,26 @@ pub fn apply_start_with_windows(enabled: bool) {
                 .spawn();
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(cfg_dir) = dirs::config_dir() {
+            let autostart_dir = cfg_dir.join("autostart");
+            let desktop_file = autostart_dir.join("rocabuzon.desktop");
+            if enabled {
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::fs::create_dir_all(&autostart_dir);
+                    let content = format!(
+                        "[Desktop Entry]\nType=Application\nName=RocaBuzon\nExec=\"{}\"\nComment=Buzón P2P asíncrono en red local\nTerminal=false\nCategories=Network;FileTransfer;\n",
+                        exe.display()
+                    );
+                    let _ = std::fs::write(&desktop_file, content);
+                }
+            } else {
+                let _ = std::fs::remove_file(&desktop_file);
+            }
+        }
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = enabled;
     }
@@ -520,8 +572,10 @@ pub fn show_windows_toast(title: &str, body: &str) {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let safe_title = title.replace('\'', " ").replace('"', " ");
-        let safe_body = body.replace('\'', " ").replace('"', " ");
+        let safe_title = title.replace('\'', "''").replace('\r', " ").replace('\n', " ");
+        let safe_body = body.replace('\'', "''").replace('\r', " ").replace('\n', " ");
+        // Windows 10/11 silently drops toasts for unregistered AppUserModelIDs.
+        // Using the built-in PowerShell AUMID guarantees native toast delivery.
         let ps = format!(
             "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
              $t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
@@ -529,17 +583,92 @@ pub fn show_windows_toast(title: &str, body: &str) {
              $nodes.Item(0).AppendChild($t.CreateTextNode('{safe_title}')) | Out-Null; \
              $nodes.Item(1).AppendChild($t.CreateTextNode('{safe_body}')) | Out-Null; \
              $toast = [Windows.UI.Notifications.ToastNotification]::new($t); \
-             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('RocaBuzon').Show($toast)"
+             $aumid = '{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe'; \
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($aumid).Show($toast)"
         );
         let _ = std::process::Command::new("powershell")
             .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("notify-send")
+            .args(["--app-name=RocaBuzon", title, body])
+            .spawn();
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (title, body);
     }
+}
+
+pub fn spawn_update_checker(
+    inner: Arc<Mutex<CoreInner>>,
+    event_tx: mpsc::UnboundedSender<NetEvent>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("rocabuzon-updater".to_string())
+        .spawn(move || {
+            let mut cmd = std::process::Command::new("curl");
+            cmd.args([
+                "-sL",
+                "--max-time",
+                "6",
+                "-H",
+                "User-Agent: RocaBuzon",
+                "https://api.github.com/repos/RocamanMC/RocaBuzon/releases/latest",
+            ]);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let Ok(output) = cmd.output() else {
+                return;
+            };
+            if !output.status.success() {
+                return;
+            }
+            let Ok(val) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+                return;
+            };
+            let Some(tag) = val.get("tag_name").and_then(|v| v.as_str()) else {
+                return;
+            };
+            let url = val
+                .get("html_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("https://github.com/RocamanMC/RocaBuzon/releases/latest")
+                .to_string();
+            let current = env!("CARGO_PKG_VERSION");
+            if is_newer_version(current, tag) {
+                let clean = tag.trim_start_matches(['v', 'V']).to_string();
+                let notice = format!("Nueva versión disponible: v{clean}");
+                if let Ok(mut g) = inner.lock() {
+                    g.snapshot.update_available = Some(UpdateInfo {
+                        version: clean,
+                        url,
+                    });
+                    g.snapshot.last_event = Some(notice.clone());
+                }
+                let _ = event_tx.send(NetEvent::SnapshotUpdated(notice));
+            }
+        });
+}
+
+fn parse_semver(s: &str) -> (u32, u32, u32) {
+    let clean = s.trim().trim_start_matches(['v', 'V']);
+    let mut parts = clean.split(['.', '-', '+']);
+    let major = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let minor = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    let patch = parts.next().and_then(|p| p.parse().ok()).unwrap_or(0);
+    (major, minor, patch)
+}
+
+pub fn is_newer_version(current: &str, latest: &str) -> bool {
+    parse_semver(latest) > parse_semver(current)
 }
 
 pub fn detect_tailscale_ip() -> Option<String> {

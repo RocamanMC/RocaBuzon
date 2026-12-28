@@ -1,7 +1,7 @@
 use crate::model::{
     AppConfig, Contact, DiscoveredPeer, DiscoveryBeacon, ItemDirection, ItemKind, ItemStatus,
-    NetCommand, NetEvent, PROTOCOL_VERSION, PendingOffer, QueueItem, WireRequest, WireResponse,
-    is_tailscale_ip, now_unix,
+    NetCommand, NetEvent, PROTOCOL_VERSION, PendingOffer, QueueItem, TransferProgress, WireRequest,
+    WireResponse, is_tailscale_ip, now_unix,
 };
 use crate::state::{CoreInner, detect_local_ip, detect_tailscale_ip};
 use crate::store::{safe_relative_download_path, unique_download_path};
@@ -33,21 +33,48 @@ pub fn spawn_p2p_engine(
                 let tcp_port = initial_cfg.tcp_port;
                 let udp_port = initial_cfg.udp_port;
 
-                // Servidor TCP de escucha (descargas + confirmaciones ACK)
+                // Servidor TCP de escucha (descargas + confirmaciones ACK) con reintento automático
                 let server_inner = Arc::clone(&inner);
                 let server_tx = event_tx.clone();
                 tokio::spawn(async move {
-                    if let Err(err) = run_tcp_server(tcp_port, server_inner, server_tx).await {
-                        eprintln!("[RocaBuzon] Error servidor TCP: {err:#}");
+                    loop {
+                        if let Err(err) =
+                            run_tcp_server(tcp_port, Arc::clone(&server_inner), server_tx.clone())
+                                .await
+                        {
+                            let msg = format!(
+                                "Error puerto TCP {tcp_port}: {err} — reintentando en 4s"
+                            );
+                            if let Ok(mut g) = server_inner.lock() {
+                                g.snapshot.network_error = Some(msg.clone());
+                                g.snapshot.last_event = Some(msg.clone());
+                            }
+                            let _ = server_tx.send(NetEvent::SnapshotUpdated(msg));
+                        }
+                        tokio::time::sleep(Duration::from_secs(4)).await;
                     }
                 });
 
-                // Descubrimiento UDP LAN
+                // Descubrimiento UDP LAN con reintento automático
                 let udp_inner = Arc::clone(&inner);
                 let udp_tx = event_tx.clone();
                 tokio::spawn(async move {
-                    if let Err(err) = run_udp_discovery(udp_port, udp_inner, udp_tx).await {
-                        eprintln!("[RocaBuzon] Error descubrimiento UDP: {err:#}");
+                    loop {
+                        if let Err(err) =
+                            run_udp_discovery(udp_port, Arc::clone(&udp_inner), udp_tx.clone())
+                                .await
+                        {
+                            let msg = format!(
+                                "Aviso descubrimiento UDP {udp_port}: {err} — reintentando"
+                            );
+                            if let Ok(mut g) = udp_inner.lock() {
+                                if g.snapshot.network_error.is_none() {
+                                    g.snapshot.network_error = Some(msg.clone());
+                                }
+                            }
+                            let _ = udp_tx.send(NetEvent::SnapshotUpdated(msg));
+                        }
+                        tokio::time::sleep(Duration::from_secs(6)).await;
                     }
                 });
 
@@ -122,6 +149,20 @@ async fn run_tcp_server(
     let listener = TcpListener::bind(&bind_addr)
         .await
         .with_context(|| format!("No se pudo abrir el puerto TCP {port}"))?;
+    {
+        let mut g = inner.lock().unwrap();
+        if g.snapshot
+            .network_error
+            .as_deref()
+            .is_some_and(|e| e.contains("TCP"))
+        {
+            g.snapshot.network_error = None;
+            drop(g);
+            let _ = event_tx.send(NetEvent::SnapshotUpdated(format!(
+                "Servidor TCP {port} escuchando"
+            )));
+        }
+    }
     loop {
         let (stream, remote_addr) = listener.accept().await?;
         let inner_c = Arc::clone(&inner);
@@ -344,9 +385,31 @@ async fn handle_client(
                             .await
                             .with_context(|| format!("No se pudo abrir {}", path.display()))?;
                         let e2ee_key = cfg.e2ee_key();
+                        let total_bytes = item.size_bytes;
+                        let item_id_prog = item.id.clone();
+                        let item_title_prog = item.title.clone();
+                        {
+                            let mut g = inner.lock().unwrap();
+                            g.snapshot.active_transfers.insert(
+                                item_id_prog.clone(),
+                                TransferProgress {
+                                    item_id: item_id_prog.clone(),
+                                    title: item_title_prog.clone(),
+                                    transferred: 0,
+                                    total: total_bytes,
+                                    outgoing: true,
+                                },
+                            );
+                        }
                         let mut offset: u64 = 0;
+                        let mut last_notify_bytes: u64 = 0;
                         let mut buf = vec![0u8; 64 * 1024];
+                        let mut cancelled = false;
                         loop {
+                            if inner.lock().unwrap().cancelled_items.contains(&item_id_prog) {
+                                cancelled = true;
+                                break;
+                            }
                             let read = file.read(&mut buf).await?;
                             if read == 0 {
                                 break;
@@ -361,8 +424,26 @@ async fn handle_client(
                             }
                             write_half.write_all(&buf[..read]).await?;
                             offset += read as u64;
+                            if offset.saturating_sub(last_notify_bytes) >= 256 * 1024
+                                || offset >= total_bytes
+                            {
+                                last_notify_bytes = offset;
+                                if let Ok(mut g) = inner.lock() {
+                                    if let Some(p) = g.snapshot.active_transfers.get_mut(&item_id_prog)
+                                    {
+                                        p.transferred = offset;
+                                    }
+                                }
+                                let _ = event_tx.send(NetEvent::SnapshotUpdated(String::new()));
+                            }
                         }
-                        write_half.flush().await?;
+                        if !cancelled {
+                            write_half.flush().await?;
+                        }
+                        if let Ok(mut g) = inner.lock() {
+                            g.snapshot.active_transfers.remove(&item_id_prog);
+                        }
+                        let _ = event_tx.send(NetEvent::SnapshotUpdated(String::new()));
                     }
                 }
             }
@@ -664,8 +745,10 @@ async fn notify_all_peers(inner: &Arc<Mutex<CoreInner>>) {
         };
         tokio::spawn(async move {
             let addr = format!("{ip}:{port}");
+            let timeout_ms = if is_tailscale_ip(&ip) { 450 } else { 900 };
             if let Ok(Ok(stream)) =
-                tokio::time::timeout(Duration::from_millis(900), TcpStream::connect(&addr)).await
+                tokio::time::timeout(Duration::from_millis(timeout_ms), TcpStream::connect(&addr))
+                    .await
             {
                 let (_, mut write_half) = stream.into_split();
                 let _ = send_json(&mut write_half, &req).await;
@@ -681,7 +764,12 @@ async fn sync_with_peer(
     port: u16,
 ) -> Result<usize> {
     let addr = format!("{ip}:{port}");
-    let connect = tokio::time::timeout(Duration::from_secs(2), TcpStream::connect(&addr)).await;
+    let connect_timeout = if is_tailscale_ip(ip) {
+        Duration::from_millis(450)
+    } else {
+        Duration::from_secs(2)
+    };
+    let connect = tokio::time::timeout(connect_timeout, TcpStream::connect(&addr)).await;
     let stream = match connect {
         Ok(Ok(s)) => s,
         _ => return Ok(0),
@@ -839,16 +927,43 @@ async fn sync_with_peer(
             }
             let mut file = tokio::fs::File::create(&tmp).await?;
             let e2ee_key = cfg.e2ee_key();
+            let total_bytes = header.size_bytes;
+            let dl_id = header.id.clone();
+            {
+                let mut g = inner.lock().unwrap();
+                g.snapshot.active_transfers.insert(
+                    dl_id.clone(),
+                    TransferProgress {
+                        item_id: dl_id.clone(),
+                        title: header.title.clone(),
+                        transferred: 0,
+                        total: total_bytes,
+                        outgoing: false,
+                    },
+                );
+            }
             let mut offset: u64 = 0;
+            let mut last_notify_bytes: u64 = 0;
             let mut remaining = header.size_bytes;
             let mut hasher = Sha256::new();
             let mut buf = vec![0u8; 64 * 1024];
 
             while remaining > 0 {
+                if inner.lock().unwrap().cancelled_items.contains(&dl_id) {
+                    let _ = tokio::fs::remove_file(&tmp).await;
+                    if let Ok(mut g) = inner.lock() {
+                        g.snapshot.active_transfers.remove(&dl_id);
+                    }
+                    let _ = event_tx.send(NetEvent::SnapshotUpdated(String::new()));
+                    anyhow::bail!("Descarga cancelada: {}", header.title);
+                }
                 let to_read = (remaining as usize).min(buf.len());
                 let n = reader.read(&mut buf[..to_read]).await?;
                 if n == 0 {
                     let _ = tokio::fs::remove_file(&tmp).await;
+                    if let Ok(mut g) = inner.lock() {
+                        g.snapshot.active_transfers.remove(&dl_id);
+                    }
                     anyhow::bail!("Conexión cortada durante la descarga de {}", header.title);
                 }
                 if let Some(key) = &e2ee_key {
@@ -858,9 +973,21 @@ async fn sync_with_peer(
                 file.write_all(&buf[..n]).await?;
                 offset += n as u64;
                 remaining -= n as u64;
+                if offset.saturating_sub(last_notify_bytes) >= 256 * 1024 || remaining == 0 {
+                    last_notify_bytes = offset;
+                    if let Ok(mut g) = inner.lock() {
+                        if let Some(p) = g.snapshot.active_transfers.get_mut(&dl_id) {
+                            p.transferred = offset;
+                        }
+                    }
+                    let _ = event_tx.send(NetEvent::SnapshotUpdated(String::new()));
+                }
             }
             file.flush().await?;
             drop(file);
+            if let Ok(mut g) = inner.lock() {
+                g.snapshot.active_transfers.remove(&dl_id);
+            }
 
             let got_hash = hex_encode(&hasher.finalize());
             if let Some(expected) = &header.sha256 {

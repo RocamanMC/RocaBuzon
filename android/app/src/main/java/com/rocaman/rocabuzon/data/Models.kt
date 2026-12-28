@@ -149,7 +149,8 @@ data class AppConfig(
     val refreshIntervalSecs: Int = 2,
     val receiveMode: String = "auto",
     val notificationsEnabled: Boolean = true,
-    val downloadSubfolder: String = "RocaBuzon"
+    val downloadSubfolder: String = "RocaBuzon",
+    val theme: String = "turquesa"
 ) {
     fun normalizedVlan(): String =
         vlanName.trim().lowercase().ifEmpty { "default" }

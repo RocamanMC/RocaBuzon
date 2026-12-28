@@ -1777,6 +1777,70 @@ impl RocaBuzonApp {
                     .flex()
                     .flex_col()
                     .gap_3()
+                    // Alert banners: network error / update available
+                    .when_some(self.snapshot.network_error.clone(), |d, err| {
+                        d.child(
+                            div()
+                                .w_full()
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgb(th.rose_dark))
+                                .border_1()
+                                .border_color(rgb(th.rose))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(rgb(th.rose))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(format!("⚠ {err}")),
+                        )
+                    })
+                    .when_some(self.snapshot.update_available.clone(), |d, upd| {
+                        let url = upd.url.clone();
+                        let ver = upd.version.clone();
+                        d.child(
+                            div()
+                                .w_full()
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgb(th.accent_soft))
+                                .border_1()
+                                .border_color(rgb(th.accent))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(th.text_primary))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .child(format!(
+                                            "Nueva versión disponible: RocaBuzon v{ver}"
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .id("btn-open-update")
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .bg(rgb(th.accent))
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(th.accent_fg))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(th.accent_hover)))
+                                        .on_click(move |_, _, _| {
+                                            open_url_in_browser(&url);
+                                        })
+                                        .child("Descargar"),
+                                ),
+                        )
+                    })
                     // Row 1: Title + Buzón/Chat segmented toggle
                     .child(
                         div()
@@ -2438,13 +2502,19 @@ impl RocaBuzonApp {
                         .flex()
                         .flex_col()
                         .gap_1p5()
-                        .when(!is_out && selected_contact.is_none(), |d| {
+                        .when(selected_contact.is_none(), |d| {
+                            let label = if is_out {
+                                format!("→ {}", item.peer_name)
+                            } else {
+                                item.peer_name.clone()
+                            };
+                            let color = if is_out { th.accent } else { ACCENT_EMERALD };
                             d.child(
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(ACCENT_EMERALD))
-                                    .child(item.peer_name.clone()),
+                                    .text_color(rgb(color))
+                                    .child(label),
                             )
                         })
                         .when_some(thumb, |d, img_arc| {
@@ -2929,6 +2999,86 @@ impl RocaBuzonApp {
                                 .child("Abrir"),
                         )
                     })
+                    .when_some(
+                        self.snapshot.active_transfers.get(&item.id).cloned(),
+                        |this, prog| {
+                            let pct = if prog.total > 0 {
+                                ((prog.transferred as f64 / prog.total as f64) * 100.0)
+                                    .clamp(0.0, 100.0)
+                            } else {
+                                0.0
+                            };
+                            let id_cancel = item.id.clone();
+                            this.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .w(px(72.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(rgb(th.bg_input))
+                                            .overflow_hidden()
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .w(px((pct as f32 / 100.0) * 72.0))
+                                                    .bg(rgb(th.accent)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(th.accent))
+                                            .whitespace_nowrap()
+                                            .child(format!("{pct:.0}%")),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("cancel-{}", item.id)))
+                                            .px_2()
+                                            .py_1()
+                                            .rounded_md()
+                                            .bg(rgb(th.rose_dark))
+                                            .text_xs()
+                                            .text_color(rgb(th.rose))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let _ = this.core.cancel_item(&id_cancel);
+                                                this.refresh(cx);
+                                            }))
+                                            .child("Cancelar"),
+                                    ),
+                            )
+                        },
+                    )
+                    .when(
+                        item.direction == ItemDirection::Outgoing
+                            && item.status == ItemStatus::Pending
+                            && !self.snapshot.active_transfers.contains_key(&item.id),
+                        |this| {
+                            let id_cancel = item.id.clone();
+                            this.child(
+                                div()
+                                    .id(SharedString::from(format!("cancel-pend-{}", item.id)))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(th.bg_card_hover))
+                                    .text_xs()
+                                    .text_color(rgb(th.text_secondary))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(rgb(th.rose_dark)).text_color(rgb(th.rose)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let _ = this.core.cancel_item(&id_cancel);
+                                        this.refresh(cx);
+                                    }))
+                                    .child("Cancelar"),
+                            )
+                        },
+                    )
                     .when(item.status == ItemStatus::Failed, |this| {
                         let id = id_retry.clone();
                         this.child(
@@ -3847,7 +3997,11 @@ impl RocaBuzonApp {
                                 ))
                                 .child(self.switch_row(
                                     "toggle-notifs",
-                                    "Notificaciones nativas de Windows",
+                                    if cfg!(target_os = "windows") {
+                                        "Notificaciones nativas de Windows"
+                                    } else {
+                                        "Notificaciones nativas del sistema"
+                                    },
                                     "Aviso del sistema cuando llega un archivo o mensaje",
                                     self.cfg_notifications_enabled,
                                     th,
@@ -3872,7 +4026,11 @@ impl RocaBuzonApp {
                                 ))
                                 .child(self.switch_row(
                                     "toggle-autostart",
-                                    "Iniciar automáticamente con Windows",
+                                    if cfg!(target_os = "windows") {
+                                        "Iniciar automáticamente con Windows"
+                                    } else {
+                                        "Iniciar automáticamente con el sistema"
+                                    },
                                     "Arranca el buzón solo al iniciar sesión",
                                     self.cfg_start_with_windows,
                                     th,
@@ -4875,7 +5033,16 @@ fn open_in_file_manager(path: &PathBuf) {
             let _ = std::process::Command::new("explorer").arg(path).spawn();
         }
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let target = if path.is_file() {
+            path.parent().unwrap_or(path)
+        } else {
+            path.as_path()
+        };
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = path;
     }
@@ -4886,7 +5053,11 @@ fn open_path_default(path: &PathBuf) {
     {
         let _ = std::process::Command::new("explorer").arg(path).spawn();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = path;
     }
@@ -4897,7 +5068,11 @@ fn open_url_in_browser(url: &str) {
     {
         let _ = std::process::Command::new("explorer").arg(url).spawn();
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = url;
     }

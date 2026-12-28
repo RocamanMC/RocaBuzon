@@ -1,2 +1,1 @@
-- [ ] Portar y compilar RocaBuzon para Linux (cuando se terminen todas las funciones de Windows y Android)
 - [ ] Evaluar versión para iOS (opcional, más adelante)
