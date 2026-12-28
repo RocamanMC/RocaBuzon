@@ -6,6 +6,7 @@ mod net;
 mod state;
 mod store;
 mod theme;
+mod tray;
 mod ui;
 
 use crate::net::spawn_p2p_engine;
@@ -52,7 +53,7 @@ fn acquire_single_instance() -> bool {
         let handle = CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr());
         if !handle.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
             let text: Vec<u16> = OsStr::new(
-                "RocaBuzon ya está abierto.\nComprueba la ventana o el Administrador de tareas.",
+                "RocaBuzon ya está abierto en segundo plano.\nBúscalo en la bandeja del sistema (junto al reloj).",
             )
             .encode_wide()
             .chain(std::iter::once(0))
@@ -112,6 +113,7 @@ fn main() {
 
     spawn_p2p_engine(Arc::clone(&core.inner), net_rx, event_tx.clone());
     crate::state::spawn_update_checker(Arc::clone(&core.inner), event_tx);
+    crate::tray::spawn_tray();
 
     gpui_platform::application().run(move |cx| {
         let bounds = Bounds::centered(None, size(px(1120.0), px(720.0)), cx);

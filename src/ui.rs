@@ -297,7 +297,12 @@ impl RocaBuzonApp {
 
     pub fn handle_close_request(&mut self, cx: &mut Context<Self>) -> bool {
         if self.force_close {
+            crate::tray::remove_tray();
             return true;
+        }
+        #[cfg(target_os = "windows")]
+        if self.core.snapshot().config.minimize_to_tray && crate::tray::hide_main_window() {
+            return false;
         }
         let pending = self.core.pending_outgoing_count();
         if pending > 0 {
@@ -306,6 +311,7 @@ impl RocaBuzonApp {
             cx.notify();
             return false;
         }
+        crate::tray::remove_tray();
         true
     }
 

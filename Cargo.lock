@@ -4020,7 +4020,7 @@ dependencies = [
 
 [[package]]
 name = "rocabuzon"
-version = "1.9.0"
+version = "1.9.1"
 dependencies = [
  "anyhow",
  "dirs 4.0.0",
