@@ -141,6 +141,13 @@ pub struct AppConfig {
     /// Arrancar automáticamente con Windows (clave HKCU Run).
     #[serde(default)]
     pub start_with_windows: bool,
+    /// Tema visual: "verde_roca", "ambar" o "rocarust".
+    #[serde(default = "default_theme")]
+    pub theme: String,
+}
+
+fn default_theme() -> String {
+    "verde_roca".to_string()
 }
 
 fn default_history_retention_hours() -> u64 {
@@ -181,6 +188,7 @@ impl AppConfig {
             notifications_enabled: true,
             minimize_to_tray: true,
             start_with_windows: false,
+            theme: default_theme(),
         }
     }
 

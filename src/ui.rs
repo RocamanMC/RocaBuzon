@@ -4,6 +4,7 @@ use crate::model::{
     QueueItem, StatusFilter, format_bytes, format_relative_time, now_unix,
 };
 use crate::state::SharedCore;
+use crate::theme::{THEME_IDS, ThemePalette, theme_palette};
 use gpui::{
     App, ClipboardItem, Context, ExternalPaths, FocusHandle, Focusable, Image, ImageFormat,
     InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, SharedString,
@@ -14,22 +15,39 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-// Palette (soft obsidian craft)
+// Legacy palette constants (superseded by src/theme.rs)
+#[allow(dead_code)]
+#[allow(dead_code)]
 const BG_MAIN: u32 = 0x0b0f14;
+#[allow(dead_code)]
 const BG_SIDEBAR: u32 = 0x0f151d;
+#[allow(dead_code)]
 const BG_CARD: u32 = 0x121a24;
+#[allow(dead_code)]
 const BG_CARD_HOVER: u32 = 0x192331;
+#[allow(dead_code)]
 const BG_INPUT: u32 = 0x0d131b;
+#[allow(dead_code)]
 const BG_MODAL: u32 = 0x121a24;
+#[allow(dead_code)]
 const BORDER: u32 = 0x1d2735;
+#[allow(dead_code)]
 const BORDER_FOCUS: u32 = 0x3b82f6;
+#[allow(dead_code)]
 const TEXT_PRIMARY: u32 = 0xe8edf5;
+#[allow(dead_code)]
 const TEXT_SECONDARY: u32 = 0x93a3b8;
+#[allow(dead_code)]
 const TEXT_MUTED: u32 = 0x5d6d82;
+#[allow(dead_code)]
 const ACCENT_BLUE: u32 = 0x3b82f6;
+#[allow(dead_code)]
 const ACCENT_BLUE_HOVER: u32 = 0x2563eb;
+#[allow(dead_code)]
 const ACCENT_EMERALD: u32 = 0x10b981;
+#[allow(dead_code)]
 const ACCENT_AMBER: u32 = 0xf59e0b;
+#[allow(dead_code)]
 const ACCENT_ROSE: u32 = 0xe55b73;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +145,7 @@ pub struct RocaBuzonApp {
     cfg_notifications_enabled: bool,
     cfg_minimize_to_tray: bool,
     cfg_start_with_windows: bool,
+    cfg_theme: String,
 
     // Group form state
     grp_name: String,
@@ -262,6 +281,7 @@ impl RocaBuzonApp {
             cfg_notifications_enabled: cfg.notifications_enabled,
             cfg_minimize_to_tray: cfg.minimize_to_tray,
             cfg_start_with_windows: cfg.start_with_windows,
+            cfg_theme: cfg.theme,
             grp_name: String::new(),
             grp_icon: "family".to_string(),
             grp_member_ids: Vec::new(),
@@ -287,6 +307,77 @@ impl RocaBuzonApp {
             return false;
         }
         true
+    }
+
+    fn palette(&self) -> ThemePalette {
+        theme_palette(&self.cfg_theme)
+    }
+
+    fn switch_row(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        subtitle: &'static str,
+        checked: bool,
+        th: ThemePalette,
+        on_toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .w_full()
+            .py_2()
+            .px_2p5()
+            .rounded_md()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(th.bg_card_hover)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                on_toggle(this, cx);
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(th.text_primary))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(th.text_muted))
+                            .child(subtitle),
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .w(px(44.0))
+                    .h(px(24.0))
+                    .rounded_full()
+                    .flex_shrink_0()
+                    .bg(rgb(if checked { th.accent } else { th.switch_off }))
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(3.0))
+                            .left(px(if checked { 23.0 } else { 3.0 }))
+                            .w(px(18.0))
+                            .h(px(18.0))
+                            .rounded_full()
+                            .bg(rgb(0xffffff)),
+                    ),
+            )
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -407,6 +498,7 @@ impl RocaBuzonApp {
         self.cfg_notifications_enabled = cfg.notifications_enabled;
         self.cfg_minimize_to_tray = cfg.minimize_to_tray;
         self.cfg_start_with_windows = cfg.start_with_windows;
+        self.cfg_theme = cfg.theme;
         self.form_error = None;
         self.modal = ModalKind::SettingsForm;
         self.active_field = Some(ActiveField::SettingsName);
@@ -683,6 +775,7 @@ impl RocaBuzonApp {
         cfg.notifications_enabled = self.cfg_notifications_enabled;
         cfg.minimize_to_tray = self.cfg_minimize_to_tray;
         cfg.start_with_windows = self.cfg_start_with_windows;
+        cfg.theme = self.cfg_theme.clone();
         match self.core.update_config(cfg) {
             Ok(()) => {
                 self.modal = ModalKind::None;
@@ -1013,6 +1106,7 @@ impl RocaBuzonApp {
     }
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let th = self.palette();
         let cfg = &self.snapshot.config;
         let local_ip = &self.snapshot.local_ip;
 
@@ -1040,9 +1134,9 @@ impl RocaBuzonApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(rgb(BG_SIDEBAR))
+            .bg(rgb(th.bg_sidebar))
             .border_r_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(th.border))
             .child(
                 // Brand header
                 div()
@@ -1066,7 +1160,7 @@ impl RocaBuzonApp {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .text_color(rgb(th.text_primary))
                                     .child("RocaBuzon"),
                             )
                             .child(
@@ -1091,9 +1185,9 @@ impl RocaBuzonApp {
                     div()
                         .p_3()
                         .rounded_lg()
-                        .bg(rgb(BG_CARD))
+                        .bg(rgb(th.bg_card))
                         .border_1()
-                        .border_color(rgb(BORDER))
+                        .border_color(rgb(th.border))
                         .flex()
                         .items_center()
                         .gap_3()
@@ -1102,7 +1196,7 @@ impl RocaBuzonApp {
                                 .w(px(36.0))
                                 .h(px(36.0))
                                 .rounded_full()
-                                .bg(rgb(0x1e3a5f))
+                                .bg(rgb(th.accent_soft))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1117,27 +1211,27 @@ impl RocaBuzonApp {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
+                                        .text_color(rgb(th.text_muted))
                                         .child("Este equipo"),
                                 )
                                 .child(
                                     div()
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .text_color(rgb(th.text_primary))
                                         .child(cfg.device_name.clone()),
                                 )
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .text_color(rgb(th.text_secondary))
                                         .child(format!("LAN: {local_ip}:{}", cfg.tcp_port)),
                                 )
                                 .when_some(self.snapshot.tailscale_ip.clone(), |this, ts_ip| {
                                     this.child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(ACCENT_BLUE))
+                                            .text_color(rgb(th.accent))
                                             .child(format!("VPN: {ts_ip}:{}", cfg.tcp_port)),
                                     )
                                 }),
@@ -1156,7 +1250,7 @@ impl RocaBuzonApp {
                         div()
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(TEXT_MUTED))
+                            .text_color(rgb(th.text_muted))
                             .child("DISPOSITIVOS GUARDADOS"),
                     )
                     .child(
@@ -1165,12 +1259,12 @@ impl RocaBuzonApp {
                             .px_2()
                             .py_0p5()
                             .rounded_md()
-                            .bg(rgb(ACCENT_BLUE))
+                            .bg(rgb(th.accent))
                             .text_xs()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xffffff))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                            .hover(|s| s.bg(rgb(th.accent_hover)))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_add_contact(window, cx);
                             }))
@@ -1198,10 +1292,10 @@ impl RocaBuzonApp {
                             .items_center()
                             .justify_between()
                             .cursor_pointer()
-                            .bg(rgb(if all_selected { 0x1e2b42 } else { BG_SIDEBAR }))
+                            .bg(rgb(if all_selected { th.accent_soft } else { BG_SIDEBAR }))
                             .border_1()
                             .border_color(rgb(if all_selected { ACCENT_BLUE } else { BG_SIDEBAR }))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .hover(|s| s.bg(rgb(th.bg_card_hover)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.selected_contact_id = None;
                                 cx.notify();
@@ -1218,7 +1312,7 @@ impl RocaBuzonApp {
                                             .rounded_md()
                                             .bg(rgb(0x182538))
                                             .border_1()
-                                            .border_color(rgb(BORDER))
+                                            .border_color(rgb(th.border))
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -1231,14 +1325,14 @@ impl RocaBuzonApp {
                                     .child(
                                         div()
                                             .text_sm()
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(th.text_primary))
                                             .child("Todos los equipos"),
                                     ),
                             )
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
+                                    .text_color(rgb(th.text_muted))
                                     .child(format!("{}", self.snapshot.items.len())),
                             ),
                     )
@@ -1261,10 +1355,10 @@ impl RocaBuzonApp {
                             .justify_between()
                             .gap_2()
                             .cursor_pointer()
-                            .bg(rgb(if selected { 0x1e2b42 } else { BG_SIDEBAR }))
+                            .bg(rgb(if selected { th.accent_soft } else { BG_SIDEBAR }))
                             .border_1()
                             .border_color(rgb(if selected { ACCENT_BLUE } else { BG_SIDEBAR }))
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                            .hover(|s| s.bg(rgb(th.bg_card_hover)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.selected_contact_id = Some(c_sel_id.clone());
                                 cx.notify();
@@ -1282,7 +1376,7 @@ impl RocaBuzonApp {
                                             .rounded_md()
                                             .bg(rgb(0x182538))
                                             .border_1()
-                                            .border_color(rgb(BORDER))
+                                            .border_color(rgb(th.border))
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -1312,14 +1406,14 @@ impl RocaBuzonApp {
                                                     .child(
                                                         div()
                                                             .text_sm()
-                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .text_color(rgb(th.text_primary))
                                                             .child(c.name.clone()),
                                                     ),
                                             )
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .text_color(rgb(th.text_muted))
                                                     .child(match (
                                                         c.ip.trim().is_empty(),
                                                         c.normalized_tailscale_ip(),
@@ -1350,9 +1444,9 @@ impl RocaBuzonApp {
                                             .py_0p5()
                                             .rounded_sm()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .hover(|s| {
-                                                s.bg(rgb(0x2e3b52)).text_color(rgb(TEXT_PRIMARY))
+                                                s.bg(rgb(0x2e3b52)).text_color(rgb(th.text_primary))
                                             })
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_edit_contact(c_edit.clone(), window, cx);
@@ -1366,9 +1460,9 @@ impl RocaBuzonApp {
                                             .py_0p5()
                                             .rounded_sm()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .hover(|s| {
-                                                s.bg(rgb(0x4a1d28)).text_color(rgb(ACCENT_ROSE))
+                                                s.bg(rgb(0x4a1d28)).text_color(rgb(th.rose))
                                             })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 if this.selected_contact_id.as_deref()
@@ -1389,11 +1483,11 @@ impl RocaBuzonApp {
                                 .px_3()
                                 .py_4()
                                 .rounded_md()
-                                .bg(rgb(BG_CARD))
+                                .bg(rgb(th.bg_card))
                                 .border_1()
-                                .border_color(rgb(BORDER))
+                                .border_color(rgb(th.border))
                                 .text_xs()
-                                .text_color(rgb(TEXT_MUTED))
+                                .text_color(rgb(th.text_muted))
                                 .child("Guarda la IP de un equipo (ej. \"Ordenador de mi hermana\") con su nombre e icono."),
                         )
                     })
@@ -1410,7 +1504,7 @@ impl RocaBuzonApp {
                                 div()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_MUTED))
+                                    .text_color(rgb(th.text_muted))
                                     .child("GRUPOS"),
                             )
                             .child(
@@ -1419,13 +1513,13 @@ impl RocaBuzonApp {
                                     .px_2()
                                     .py_0p5()
                                     .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .text_xs()
-                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .text_color(rgb(th.text_secondary))
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+                                    .hover(|s| s.bg(rgb(th.bg_card_hover)).text_color(rgb(th.text_primary)))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_add_group(window, cx);
                                     }))
@@ -1440,9 +1534,9 @@ impl RocaBuzonApp {
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(BG_CARD))
+                            .bg(rgb(th.bg_card))
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .flex()
                             .items_center()
                             .justify_between()
@@ -1460,13 +1554,13 @@ impl RocaBuzonApp {
                                             .child(
                                                 div()
                                                     .text_sm()
-                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .text_color(rgb(th.text_primary))
                                                     .child(group.name.clone()),
                                             )
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .text_color(rgb(th.text_muted))
                                                     .child(format!("{} equipos", group.member_ids.len())),
                                             ),
                                     ),
@@ -1483,10 +1577,10 @@ impl RocaBuzonApp {
                                             .py_0p5()
                                             .rounded_sm()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .cursor_pointer()
                                             .hover(|s| {
-                                                s.bg(rgb(0x2e3b52)).text_color(rgb(TEXT_PRIMARY))
+                                                s.bg(rgb(0x2e3b52)).text_color(rgb(th.text_primary))
                                             })
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.open_edit_group(g_edit.clone(), window, cx);
@@ -1500,10 +1594,10 @@ impl RocaBuzonApp {
                                             .py_0p5()
                                             .rounded_sm()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .cursor_pointer()
                                             .hover(|s| {
-                                                s.bg(rgb(0x4a1d28)).text_color(rgb(ACCENT_ROSE))
+                                                s.bg(rgb(0x4a1d28)).text_color(rgb(th.rose))
                                             })
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 let _ = this.core.delete_group(&g_del_id);
@@ -1521,7 +1615,7 @@ impl RocaBuzonApp {
                                 .px_2()
                                 .text_xs()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_MUTED))
+                                .text_color(rgb(th.text_muted))
                                 .child("DETECTADOS EN LAN"),
                         )
                         .children(unsaved_peers.into_iter().map(|peer| {
@@ -1530,9 +1624,9 @@ impl RocaBuzonApp {
                                 .px_3()
                                 .py_2()
                                 .rounded_md()
-                                .bg(rgb(BG_CARD))
+                                .bg(rgb(th.bg_card))
                                 .border_1()
-                                .border_color(rgb(BORDER))
+                                .border_color(rgb(th.border))
                                 .flex()
                                 .items_center()
                                 .justify_between()
@@ -1550,13 +1644,13 @@ impl RocaBuzonApp {
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .text_color(rgb(th.text_primary))
                                                         .child(peer.device_name.clone()),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .text_color(rgb(th.text_muted))
                                                         .child(peer.ip.clone()),
                                                 ),
                                         ),
@@ -1588,6 +1682,7 @@ impl RocaBuzonApp {
     }
 
     fn render_main(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let th = self.palette();
         let header_title = if let Some(id) = &self.selected_contact_id {
             self.snapshot
                 .contacts
@@ -1670,7 +1765,7 @@ impl RocaBuzonApp {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .bg(rgb(BG_MAIN))
+            .bg(rgb(th.bg_main))
             // Top bar
             .child(
                 div()
@@ -1678,7 +1773,7 @@ impl RocaBuzonApp {
                     .px_5()
                     .py_4()
                     .border_b_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(th.border))
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -1702,7 +1797,7 @@ impl RocaBuzonApp {
                                         div()
                                             .text_lg()
                                             .font_weight(gpui::FontWeight::BOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(th.text_primary))
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .child(header_title),
@@ -1710,7 +1805,7 @@ impl RocaBuzonApp {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .overflow_hidden()
                                             .whitespace_nowrap()
                                             .child(if self.main_mode == MainViewMode::Chat {
@@ -1732,9 +1827,9 @@ impl RocaBuzonApp {
                                             .items_center()
                                             .p_0p5()
                                             .rounded_md()
-                                            .bg(rgb(BG_INPUT))
+                                            .bg(rgb(th.bg_input))
                                             .border_1()
-                                            .border_color(rgb(BORDER))
+                                            .border_color(rgb(th.border))
                                             .child(
                                                 div()
                                                     .id("mode-inbox")
@@ -1749,7 +1844,7 @@ impl RocaBuzonApp {
                                                     .whitespace_nowrap()
                                                     .cursor_pointer()
                                                     .bg(rgb(if self.main_mode == MainViewMode::Inbox {
-                                                        0x1e3a5f
+                                                        th.accent_soft
                                                     } else {
                                                         BG_INPUT
                                                     }))
@@ -1787,7 +1882,7 @@ impl RocaBuzonApp {
                                                     .whitespace_nowrap()
                                                     .cursor_pointer()
                                                     .bg(rgb(if self.main_mode == MainViewMode::Chat {
-                                                        0x1e3a5f
+                                                        th.accent_soft
                                                     } else {
                                                         BG_INPUT
                                                     }))
@@ -1821,15 +1916,15 @@ impl RocaBuzonApp {
                                             .w(px(32.0))
                                             .h(px(32.0))
                                             .rounded_md()
-                                            .bg(rgb(BG_CARD))
+                                            .bg(rgb(th.bg_card))
                                             .border_1()
-                                            .border_color(rgb(BORDER))
+                                            .border_color(rgb(th.border))
                                             .flex()
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
                                             .hover(|s| {
-                                                s.bg(rgb(BG_CARD_HOVER))
+                                                s.bg(rgb(th.bg_card_hover))
                                                     .border_color(rgb(ACCENT_EMERALD))
                                             })
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1845,16 +1940,16 @@ impl RocaBuzonApp {
                                             .w(px(32.0))
                                             .h(px(32.0))
                                             .rounded_md()
-                                            .bg(rgb(BG_CARD))
+                                            .bg(rgb(th.bg_card))
                                             .border_1()
-                                            .border_color(rgb(BORDER))
+                                            .border_color(rgb(th.border))
                                             .flex()
                                             .items_center()
                                             .justify_center()
                                             .cursor_pointer()
                                             .hover(|s| {
-                                                s.bg(rgb(BG_CARD_HOVER))
-                                                    .border_color(rgb(ACCENT_BLUE))
+                                                s.bg(rgb(th.bg_card_hover))
+                                                    .border_color(rgb(th.accent))
                                             })
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_settings_modal(window, cx);
@@ -1877,7 +1972,7 @@ impl RocaBuzonApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_md()
-                                    .bg(rgb(ACCENT_BLUE))
+                                    .bg(rgb(th.accent))
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
@@ -1886,7 +1981,7 @@ impl RocaBuzonApp {
                                     .text_color(rgb(0xffffff))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
-                                    .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                                    .hover(|s| s.bg(rgb(th.accent_hover)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.pick_and_send_files(cx);
                                     }))
@@ -1899,18 +1994,18 @@ impl RocaBuzonApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(ACCENT_AMBER))
+                                    .text_color(rgb(th.amber))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .hover(|s| s.bg(rgb(th.bg_card_hover)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.pick_and_send_folder(cx);
                                     }))
@@ -1923,9 +2018,9 @@ impl RocaBuzonApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
@@ -1934,7 +2029,7 @@ impl RocaBuzonApp {
                                     .text_color(rgb(ACCENT_EMERALD))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .hover(|s| s.bg(rgb(th.bg_card_hover)))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_message_modal(window, cx);
                                     }))
@@ -1947,9 +2042,9 @@ impl RocaBuzonApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
@@ -1958,7 +2053,7 @@ impl RocaBuzonApp {
                                     .text_color(rgb(0xa78bfa))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .hover(|s| s.bg(rgb(th.bg_card_hover)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.paste_from_clipboard(cx);
                                     }))
@@ -1971,18 +2066,18 @@ impl RocaBuzonApp {
                                     .px_3()
                                     .py_1p5()
                                     .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .text_color(rgb(th.text_secondary))
                                     .cursor_pointer()
                                     .whitespace_nowrap()
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+                                    .hover(|s| s.bg(rgb(th.bg_card_hover)).text_color(rgb(th.text_primary)))
                                     .on_click(cx.listener(|this, _, _, _| {
                                         let dir = this.snapshot.config.download_dir.clone();
                                         let _ = std::fs::create_dir_all(&dir);
@@ -2005,7 +2100,7 @@ impl RocaBuzonApp {
                     .justify_between()
                     .gap_2()
                     .border_b_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(th.border))
                     .child(
                         div()
                             .flex()
@@ -2027,7 +2122,7 @@ impl RocaBuzonApp {
                                         gpui::FontWeight::NORMAL
                                     })
                                     .cursor_pointer()
-                                    .bg(rgb(if active { 0x1e3a5f } else { BG_CARD }))
+                                    .bg(rgb(if active { th.accent_soft } else { BG_CARD }))
                                     .border_1()
                                     .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
                                     .text_color(rgb(if active {
@@ -2035,7 +2130,7 @@ impl RocaBuzonApp {
                                     } else {
                                         TEXT_SECONDARY
                                     }))
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .hover(|s| s.bg(rgb(th.bg_card_hover)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.status_filter = f;
                                         cx.notify();
@@ -2052,7 +2147,7 @@ impl RocaBuzonApp {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
+                                    .text_color(rgb(th.text_muted))
                                     .whitespace_nowrap()
                                     .child(format!(
                                         "{pending_count} en cola · {delivered_count} entregados · {received_count} recibidos"
@@ -2065,20 +2160,20 @@ impl RocaBuzonApp {
                                         .px_2p5()
                                         .py_1()
                                         .rounded_md()
-                                        .bg(rgb(BG_INPUT))
+                                        .bg(rgb(th.bg_input))
                                         .border_1()
-                                        .border_color(rgb(BORDER))
+                                        .border_color(rgb(th.border))
                                         .flex()
                                         .items_center()
                                         .gap_1p5()
                                         .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .text_color(rgb(th.text_secondary))
                                         .cursor_pointer()
                                         .whitespace_nowrap()
                                         .hover(|s| {
                                             s.bg(rgb(0x2a1b22))
                                                 .border_color(rgb(0x522938))
-                                                .text_color(rgb(ACCENT_ROSE))
+                                                .text_color(rgb(th.rose))
                                         })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             let _ = this.core.clear_history();
@@ -2100,7 +2195,7 @@ impl RocaBuzonApp {
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .bg(rgb(BG_INPUT))
+                                    .bg(rgb(th.bg_input))
                                     .border_1()
                                     .border_color(rgb(if search_focused {
                                         BORDER_FOCUS
@@ -2158,9 +2253,9 @@ impl RocaBuzonApp {
                                     .mt_10()
                                     .p_10()
                                     .rounded_xl()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .flex()
                                     .flex_col()
                                     .items_center()
@@ -2180,7 +2275,7 @@ impl RocaBuzonApp {
                                                     .h(px(ring1_size))
                                                     .rounded_full()
                                                     .border_2()
-                                                    .border_color(rgb(ACCENT_BLUE))
+                                                    .border_color(rgb(th.accent))
                                                     .opacity(ring1_alpha),
                                             )
                                             // Radar wave 2 (exact center, phase offset 0.5)
@@ -2193,7 +2288,7 @@ impl RocaBuzonApp {
                                                     .h(px(ring2_size))
                                                     .rounded_full()
                                                     .border_2()
-                                                    .border_color(rgb(ACCENT_EMERALD))
+                                                    .border_color(rgb(th.secondary_accent))
                                                     .opacity(ring2_alpha),
                                             )
                                             // Centered transparent mailbox cutout (completely still)
@@ -2213,13 +2308,13 @@ impl RocaBuzonApp {
                                         div()
                                             .text_base()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(th.text_primary))
                                             .child("Buzón listo — esperando archivos"),
                                     )
                                     .child(
                                         div()
                                             .text_sm()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .child("Arrastra archivos o carpetas aquí, o usa Archivo / Carpeta / Texto / Pegar."),
                                     ),
                             )
@@ -2234,8 +2329,8 @@ impl RocaBuzonApp {
                     .px_5()
                     .py_2()
                     .border_t_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(BG_SIDEBAR))
+                    .border_color(rgb(th.border))
+                    .bg(rgb(th.bg_sidebar))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -2247,7 +2342,7 @@ impl RocaBuzonApp {
                             .flex_1()
                             .overflow_hidden()
                             .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .text_color(rgb(th.text_secondary))
                             .child(
                                 self.snapshot
                                     .last_event
@@ -2260,7 +2355,7 @@ impl RocaBuzonApp {
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
+                            .text_color(rgb(th.text_muted))
                             .child(if self.core.pending_outgoing_count() == 0 {
                                 "Modo reposo ultraligero (0 pendientes)"
                             } else {
@@ -2271,6 +2366,7 @@ impl RocaBuzonApp {
     }
 
     fn render_chat_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let th = self.palette();
         let selected_contact = self
             .selected_contact_id
             .as_ref()
@@ -2372,7 +2468,7 @@ impl RocaBuzonApp {
                             d.child(
                                 div()
                                     .text_sm()
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .text_color(rgb(th.text_primary))
                                     .child(
                                         item.message_text
                                             .clone()
@@ -2449,7 +2545,7 @@ impl RocaBuzonApp {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(TEXT_MUTED))
+                                        .text_color(rgb(th.text_muted))
                                         .child(format!(
                                             "{} · {}",
                                             format_relative_time(item.updated_at),
@@ -2508,7 +2604,7 @@ impl RocaBuzonApp {
                                 .items_center()
                                 .justify_center()
                                 .text_sm()
-                                .text_color(rgb(TEXT_MUTED))
+                                .text_color(rgb(th.text_muted))
                                 .child("Sin mensajes todavía. Escribe abajo para hablar al instante."),
                         )
                     })
@@ -2520,8 +2616,8 @@ impl RocaBuzonApp {
                     .px_4()
                     .py_3()
                     .border_t_1()
-                    .border_color(rgb(BORDER))
-                    .bg(rgb(BG_SIDEBAR))
+                    .border_color(rgb(th.border))
+                    .bg(rgb(th.bg_sidebar))
                     .flex()
                     .items_center()
                     .gap_2()
@@ -2531,13 +2627,13 @@ impl RocaBuzonApp {
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(BG_CARD))
+                            .bg(rgb(th.bg_card))
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
+                            .text_color(rgb(th.text_secondary))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+                            .hover(|s| s.bg(rgb(th.bg_card_hover)).text_color(rgb(th.text_primary)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.pick_and_send_files(cx);
                             }))
@@ -2550,7 +2646,7 @@ impl RocaBuzonApp {
                             .px_3()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(BG_INPUT))
+                            .bg(rgb(th.bg_input))
                             .border_1()
                             .border_color(rgb(if focused { BORDER_FOCUS } else { BORDER }))
                             .text_sm()
@@ -2573,12 +2669,12 @@ impl RocaBuzonApp {
                             .px_4()
                             .py_2()
                             .rounded_md()
-                            .bg(rgb(ACCENT_BLUE))
+                            .bg(rgb(th.accent))
                             .text_sm()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xffffff))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(ACCENT_BLUE_HOVER)))
+                            .hover(|s| s.bg(rgb(th.accent_hover)))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.send_chat_draft(cx);
                             }))
@@ -2588,6 +2684,7 @@ impl RocaBuzonApp {
     }
 
     fn render_item_card(&self, item: QueueItem, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let th = self.palette();
         let is_out = item.direction == ItemDirection::Outgoing;
         let is_img_item = item.kind == ItemKind::File
             && item
@@ -2609,7 +2706,7 @@ impl RocaBuzonApp {
         };
         let (status_bg, status_fg) = match item.status {
             ItemStatus::Pending => (0x3a2b12, ACCENT_AMBER),
-            ItemStatus::Transferring => (0x1e3a5f, ACCENT_BLUE),
+            ItemStatus::Transferring => (th.accent_soft, ACCENT_BLUE),
             ItemStatus::Delivered => (0x11362c, ACCENT_EMERALD),
             ItemStatus::Received => (0x162f4f, 0x60a5fa),
             ItemStatus::Failed => (0x451a25, ACCENT_ROSE),
@@ -2658,10 +2755,10 @@ impl RocaBuzonApp {
         div()
             .p_3p5()
             .rounded_lg()
-            .bg(rgb(BG_CARD))
+            .bg(rgb(th.bg_card))
             .border_1()
-            .border_color(rgb(BORDER))
-            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+            .border_color(rgb(th.border))
+            .hover(|s| s.bg(rgb(th.bg_card_hover)))
             .flex()
             .items_center()
             .justify_between()
@@ -2681,7 +2778,7 @@ impl RocaBuzonApp {
                             .overflow_hidden()
                             .flex_shrink_0()
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.open_photo_viewer(
@@ -2700,7 +2797,7 @@ impl RocaBuzonApp {
                             .rounded_lg()
                             .bg(rgb(badge_bg))
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2721,18 +2818,18 @@ impl RocaBuzonApp {
                                 div()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .text_color(rgb(th.text_primary))
                                     .child(item.title.clone()),
                             )
                             .when_some(item.message_text.clone(), |this, text| {
                                 this.child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .text_color(rgb(th.text_secondary))
                                         .child(text),
                                 )
                             })
-                            .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(meta)),
+                            .child(div().text_xs().text_color(rgb(th.text_muted)).child(meta)),
                     ),
             )
             .child(
@@ -2779,7 +2876,7 @@ impl RocaBuzonApp {
                                     .px_2()
                                     .py_1()
                                     .rounded_md()
-                                    .bg(rgb(0x1e3a5f))
+                                    .bg(rgb(th.accent_soft))
                                     .text_xs()
                                     .text_color(rgb(0x60a5fa))
                                     .cursor_pointer()
@@ -2801,7 +2898,7 @@ impl RocaBuzonApp {
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(rgb(0x1e3a5f))
+                                .bg(rgb(th.accent_soft))
                                 .text_xs()
                                 .text_color(rgb(0x60a5fa))
                                 .cursor_pointer()
@@ -2823,7 +2920,7 @@ impl RocaBuzonApp {
                                 .rounded_md()
                                 .bg(rgb(0x253042))
                                 .text_xs()
-                                .text_color(rgb(TEXT_PRIMARY))
+                                .text_color(rgb(th.text_primary))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(rgb(0x314059)))
                                 .on_click(move |_, _, _| {
@@ -2840,9 +2937,9 @@ impl RocaBuzonApp {
                                 .px_2()
                                 .py_1()
                                 .rounded_md()
-                                .bg(rgb(0x1e3a5f))
+                                .bg(rgb(th.accent_soft))
                                 .text_xs()
-                                .text_color(rgb(ACCENT_BLUE))
+                                .text_color(rgb(th.accent))
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let _ = this.core.retry_item(&id);
@@ -2858,9 +2955,9 @@ impl RocaBuzonApp {
                             .py_1()
                             .rounded_md()
                             .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
+                            .text_color(rgb(th.text_muted))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(0x451a25)).text_color(rgb(ACCENT_ROSE)))
+                            .hover(|s| s.bg(rgb(0x451a25)).text_color(rgb(th.rose)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let _ = this.core.delete_item(&id_del);
                                 this.refresh(cx);
@@ -2871,6 +2968,7 @@ impl RocaBuzonApp {
     }
 
     fn render_modal(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+        let th = self.palette();
         match &self.modal {
             ModalKind::None => div().into_any_element(),
             ModalKind::ContactForm { editing_id } => {
@@ -2929,7 +3027,7 @@ impl RocaBuzonApp {
                             cx,
                         ))
                         .when_some(self.form_error.clone(), |this, err| {
-                            this.child(div().text_xs().text_color(rgb(ACCENT_ROSE)).child(err))
+                            this.child(div().text_xs().text_color(rgb(th.rose)).child(err))
                         })
                         .child(
                             div()
@@ -2944,7 +3042,7 @@ impl RocaBuzonApp {
                                         .px_4()
                                         .py_2()
                                         .rounded_md()
-                                        .bg(rgb(ACCENT_BLUE))
+                                        .bg(rgb(th.accent))
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(0xffffff))
@@ -2969,7 +3067,7 @@ impl RocaBuzonApp {
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
+                                .text_color(rgb(th.text_secondary))
                                 .child("Después elegirás a qué equipo enviárselo."),
                         )
                         .child(self.form_input(
@@ -2980,7 +3078,7 @@ impl RocaBuzonApp {
                             cx,
                         ))
                         .when_some(self.form_error.clone(), |this, err| {
-                            this.child(div().text_xs().text_color(rgb(ACCENT_ROSE)).child(err))
+                            this.child(div().text_xs().text_color(rgb(th.rose)).child(err))
                         })
                         .child(
                             div()
@@ -2995,7 +3093,7 @@ impl RocaBuzonApp {
                                         .px_4()
                                         .py_2()
                                         .rounded_md()
-                                        .bg(rgb(ACCENT_BLUE))
+                                        .bg(rgb(th.accent))
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(0xffffff))
@@ -3058,9 +3156,9 @@ impl RocaBuzonApp {
                             .w_full()
                             .p_2p5()
                             .rounded_lg()
-                            .bg(rgb(BG_INPUT))
+                            .bg(rgb(th.bg_input))
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .flex()
                             .items_center()
                             .gap_3()
@@ -3072,7 +3170,7 @@ impl RocaBuzonApp {
                                     .overflow_hidden()
                                     .flex_shrink_0()
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .child(
                                         img(thumb)
                                             .w_full()
@@ -3085,9 +3183,9 @@ impl RocaBuzonApp {
                                     .w(px(46.0))
                                     .h(px(46.0))
                                     .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .flex_shrink_0()
                                     .flex()
                                     .items_center()
@@ -3107,13 +3205,13 @@ impl RocaBuzonApp {
                                         div()
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(th.text_primary))
                                             .child(name),
                                     )
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .child(format!("{ext_badge} · {size_str}")),
                                     ),
                             )
@@ -3137,9 +3235,9 @@ impl RocaBuzonApp {
                             .w_full()
                             .p_2p5()
                             .rounded_lg()
-                            .bg(rgb(BG_INPUT))
+                            .bg(rgb(th.bg_input))
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .flex()
                             .items_center()
                             .gap_3()
@@ -3168,7 +3266,7 @@ impl RocaBuzonApp {
                                         div()
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(th.text_primary))
                                             .child(format!(
                                                 "{folder_name} · {} archivos (sin ZIP)",
                                                 files.len()
@@ -3177,7 +3275,7 @@ impl RocaBuzonApp {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .child(format!(
                                                 "{} · {preview_str}",
                                                 format_bytes(total_bytes)
@@ -3204,9 +3302,9 @@ impl RocaBuzonApp {
                             .w_full()
                             .p_2p5()
                             .rounded_lg()
-                            .bg(rgb(BG_INPUT))
+                            .bg(rgb(th.bg_input))
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .flex()
                             .items_center()
                             .gap_3()
@@ -3215,7 +3313,7 @@ impl RocaBuzonApp {
                                     .w(px(46.0))
                                     .h(px(46.0))
                                     .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .flex_shrink_0()
                                     .flex()
                                     .items_center()
@@ -3234,7 +3332,7 @@ impl RocaBuzonApp {
                                         div()
                                             .text_sm()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(th.text_primary))
                                             .child(format!(
                                                 "{} archivos · {}",
                                                 paths.len(),
@@ -3244,7 +3342,7 @@ impl RocaBuzonApp {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_MUTED))
+                                            .text_color(rgb(th.text_muted))
                                             .child(preview_names),
                                     ),
                             )
@@ -3265,9 +3363,9 @@ impl RocaBuzonApp {
                             .w_full()
                             .p_2p5()
                             .rounded_lg()
-                            .bg(rgb(BG_INPUT))
+                            .bg(rgb(th.bg_input))
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .flex()
                             .items_start()
                             .gap_2p5()
@@ -3287,7 +3385,7 @@ impl RocaBuzonApp {
                                     .child(
                                         div()
                                             .text_xs()
-                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .text_color(rgb(th.text_primary))
                                             .child(snippet),
                                     )
                                     .child(
@@ -3327,14 +3425,14 @@ impl RocaBuzonApp {
                                 .px_3()
                                 .py_2p5()
                                 .rounded_md()
-                                .bg(rgb(BG_CARD))
+                                .bg(rgb(th.bg_card))
                                 .border_1()
-                                .border_color(rgb(BORDER))
+                                .border_color(rgb(th.border))
                                 .flex()
                                 .items_center()
                                 .justify_between()
                                 .cursor_pointer()
-                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)).border_color(rgb(ACCENT_BLUE)))
+                                .hover(|s| s.bg(rgb(th.bg_card_hover)).border_color(rgb(th.accent)))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.confirm_pending_send(None, cx);
                                 }))
@@ -3352,13 +3450,13 @@ impl RocaBuzonApp {
                                                     div()
                                                         .text_sm()
                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                        .text_color(rgb(TEXT_PRIMARY))
+                                                        .text_color(rgb(th.text_primary))
                                                         .child("Cualquier equipo"),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .text_color(rgb(th.text_muted))
                                                         .child("El primero que se conecte lo recoge"),
                                                 ),
                                         ),
@@ -3367,7 +3465,7 @@ impl RocaBuzonApp {
                                     div()
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(ACCENT_BLUE))
+                                        .text_color(rgb(th.accent))
                                         .child("Enviar →"),
                                 ),
                         )
@@ -3377,7 +3475,7 @@ impl RocaBuzonApp {
                                     .pt_1()
                                     .text_xs()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(TEXT_MUTED))
+                                    .text_color(rgb(th.text_muted))
                                     .child("GRUPOS"),
                             )
                             .children(group_rows.into_iter().map(|grp| {
@@ -3387,14 +3485,14 @@ impl RocaBuzonApp {
                                     .px_3()
                                     .py_2()
                                     .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(ACCENT_AMBER))
+                                    .border_color(rgb(th.amber))
                                     .flex()
                                     .items_center()
                                     .justify_between()
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
+                                    .hover(|s| s.bg(rgb(th.bg_card_hover)))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.confirm_pending_send_ex(None, Some(gid.clone()), cx);
                                     }))
@@ -3414,13 +3512,13 @@ impl RocaBuzonApp {
                                                             .font_weight(
                                                                 gpui::FontWeight::SEMIBOLD,
                                                             )
-                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .text_color(rgb(th.text_primary))
                                                             .child(grp.name.clone()),
                                                     )
                                                     .child(
                                                         div()
                                                             .text_xs()
-                                                            .text_color(rgb(TEXT_MUTED))
+                                                            .text_color(rgb(th.text_muted))
                                                             .child(format!(
                                                                 "{} destinatarios independientes",
                                                                 grp.member_ids.len()
@@ -3432,7 +3530,7 @@ impl RocaBuzonApp {
                                         div()
                                             .text_xs()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .text_color(rgb(ACCENT_AMBER))
+                                            .text_color(rgb(th.amber))
                                             .child("Enviar grupo →"),
                                     )
                             }))
@@ -3450,14 +3548,14 @@ impl RocaBuzonApp {
                                 .px_3()
                                 .py_2p5()
                                 .rounded_md()
-                                .bg(rgb(BG_CARD))
+                                .bg(rgb(th.bg_card))
                                 .border_1()
                                 .border_color(rgb(if online { ACCENT_EMERALD } else { BORDER }))
                                 .flex()
                                 .items_center()
                                 .justify_between()
                                 .cursor_pointer()
-                                .hover(|s| s.bg(rgb(BG_CARD_HOVER)).border_color(rgb(ACCENT_BLUE)))
+                                .hover(|s| s.bg(rgb(th.bg_card_hover)).border_color(rgb(th.accent)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.confirm_pending_send(Some(cid.clone()), cx);
                                 }))
@@ -3492,14 +3590,14 @@ impl RocaBuzonApp {
                                                                 .font_weight(
                                                                     gpui::FontWeight::SEMIBOLD,
                                                                 )
-                                                                .text_color(rgb(TEXT_PRIMARY))
+                                                                .text_color(rgb(th.text_primary))
                                                                 .child(c.name.clone()),
                                                         ),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_xs()
-                                                        .text_color(rgb(TEXT_MUTED))
+                                                        .text_color(rgb(th.text_muted))
                                                         .child(addr),
                                                 ),
                                         ),
@@ -3523,314 +3621,505 @@ impl RocaBuzonApp {
                 )
                 .into_any_element()
             }
-            ModalKind::SettingsForm => self
-                .modal_shell(
+            ModalKind::SettingsForm => {
+                let th = self.palette();
+                let current_theme = self.cfg_theme.clone();
+                let dl_path = self.cfg_download_dir.to_string_lossy().to_string();
+                let section_card = |label: &'static str| {
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .p_3p5()
+                        .rounded_xl()
+                        .bg(rgb(th.bg_card))
+                        .border_1()
+                        .border_color(rgb(th.border))
+                        .flex()
+                        .flex_col()
+                        .gap_2p5()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(rgb(th.accent))
+                                .child(label),
+                        )
+                };
+                self.modal_shell(
                     "Ajustes de este equipo",
                     div()
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(self.form_input(
-                            "Nombre visible en la red",
-                            &self.cfg_name,
-                            "Mi PC",
-                            ActiveField::SettingsName,
-                            cx,
-                        ))
-                        .child(self.icon_picker(&self.cfg_icon, true, cx))
+                        // Theme switcher card (live preview!)
                         .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
+                            section_card("TEMA VISUAL")
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Carpeta de descargas"),
-                                )
-                                .child(
-                                    div()
+                                        .w_full()
                                         .flex()
-                                        .items_center()
                                         .gap_2()
+                                        .children(THEME_IDS.iter().map(|(id, label, swatch)| {
+                                            let tid = (*id).to_string();
+                                            let active = current_theme == *id;
+                                            div()
+                                                .id(SharedString::from(format!("theme-{id}")))
+                                                .flex_1()
+                                                .h(px(38.0))
+                                                .px_3()
+                                                .rounded_lg()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .gap_2()
+                                                .cursor_pointer()
+                                                .bg(rgb(if active {
+                                                    th.accent_soft
+                                                } else {
+                                                    th.bg_input
+                                                }))
+                                                .border_1()
+                                                .border_color(rgb(if active {
+                                                    th.accent
+                                                } else {
+                                                    th.border
+                                                }))
+                                                .hover(|s| s.bg(rgb(th.bg_card_hover)))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cfg_theme = tid.clone();
+                                                    cx.notify();
+                                                }))
+                                                .child(
+                                                    div()
+                                                        .w(px(12.0))
+                                                        .h(px(12.0))
+                                                        .rounded_full()
+                                                        .bg(rgb(*swatch)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(if active {
+                                                            th.text_primary
+                                                        } else {
+                                                            th.text_secondary
+                                                        }))
+                                                        .child(*label),
+                                                )
+                                        })),
+                                ),
+                        )
+                        // Identity card
+                        .child(
+                            section_card("EQUIPO E IDENTIDAD")
+                                .child(self.form_input(
+                                    "Nombre visible en la red",
+                                    &self.cfg_name,
+                                    "Mi PC",
+                                    ActiveField::SettingsName,
+                                    cx,
+                                ))
+                                .child(self.icon_picker(&self.cfg_icon, true, cx))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1()
                                         .child(
                                             div()
-                                                .flex_1()
-                                                .px_3()
-                                                .py_2()
-                                                .rounded_md()
-                                                .bg(rgb(BG_INPUT))
-                                                .border_1()
-                                                .border_color(rgb(BORDER))
                                                 .text_xs()
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .child(
-                                                    self.cfg_download_dir
-                                                        .to_string_lossy()
-                                                        .to_string(),
-                                                ),
+                                                .text_color(rgb(th.text_secondary))
+                                                .child("Carpeta de descargas"),
                                         )
                                         .child(
                                             div()
-                                                .id("btn-pick-folder")
-                                                .px_3()
-                                                .py_2()
-                                                .rounded_md()
-                                                .bg(rgb(BG_CARD))
-                                                .border_1()
-                                                .border_color(rgb(BORDER))
-                                                .text_xs()
-                                                .text_color(rgb(TEXT_PRIMARY))
-                                                .cursor_pointer()
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.pick_download_folder(cx);
-                                                }))
-                                                .child("Elegir"),
+                                                .w_full()
+                                                .min_w_0()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .h(px(36.0))
+                                                        .px_3()
+                                                        .rounded_lg()
+                                                        .bg(rgb(th.bg_input))
+                                                        .border_1()
+                                                        .border_color(rgb(th.border))
+                                                        .flex()
+                                                        .items_center()
+                                                        .overflow_hidden()
+                                                        .text_xs()
+                                                        .text_color(rgb(th.text_primary))
+                                                        .child(dl_path),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("btn-pick-folder")
+                                                        .h(px(36.0))
+                                                        .px_4()
+                                                        .rounded_lg()
+                                                        .bg(rgb(th.bg_input))
+                                                        .border_1()
+                                                        .border_color(rgb(th.border))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .flex_shrink_0()
+                                                        .text_xs()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(rgb(th.text_primary))
+                                                        .cursor_pointer()
+                                                        .hover(|s| s.bg(rgb(th.bg_card_hover)))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.pick_download_folder(cx);
+                                                        }))
+                                                        .child("Elegir"),
+                                                ),
                                         ),
                                 ),
                         )
-                        .child(self.form_input(
-                            "Subred / VLAN (nombre de sala · opcional)",
-                            &self.cfg_vlan_name,
-                            "ej. casa, familia, oficina",
-                            ActiveField::SettingsVlan,
-                            cx,
-                        ))
-                        .child(self.form_input(
-                            "PIN / Contraseña de seguridad (opcional)",
-                            &self.cfg_network_pin,
-                            "Deja vacío para red abierta",
-                            ActiveField::SettingsPin,
-                            cx,
-                        ))
+                        // Network & Security card
                         .child(
-                            div()
-                                .w_full()
-                                .min_w_0()
-                                .flex()
-                                .gap_2()
-                                .child(div().flex_1().min_w_0().child(self.form_input(
-                                    "Puerto TCP",
-                                    &self.cfg_tcp_port,
-                                    "42778",
-                                    ActiveField::SettingsTcpPort,
+                            section_card("RED Y SEGURIDAD")
+                                .child(self.form_input(
+                                    "Subred / VLAN (nombre de sala · opcional)",
+                                    &self.cfg_vlan_name,
+                                    "ej. casa, familia, oficina",
+                                    ActiveField::SettingsVlan,
                                     cx,
-                                )))
-                                .child(div().flex_1().min_w_0().child(self.form_input(
-                                    "Puerto UDP",
-                                    &self.cfg_udp_port,
-                                    "42777",
-                                    ActiveField::SettingsUdpPort,
+                                ))
+                                .child(self.form_input(
+                                    "PIN / Contraseña de seguridad (opcional)",
+                                    &self.cfg_network_pin,
+                                    "Deja vacío para red abierta",
+                                    ActiveField::SettingsPin,
                                     cx,
-                                ))),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
+                                ))
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Auto-limpieza del historial"),
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex()
+                                        .gap_2()
+                                        .child(div().flex_1().min_w_0().child(self.form_input(
+                                            "Puerto TCP",
+                                            &self.cfg_tcp_port,
+                                            "42778",
+                                            ActiveField::SettingsTcpPort,
+                                            cx,
+                                        )))
+                                        .child(div().flex_1().min_w_0().child(self.form_input(
+                                            "Puerto UDP",
+                                            &self.cfg_udp_port,
+                                            "42777",
+                                            ActiveField::SettingsUdpPort,
+                                            cx,
+                                        ))),
+                                ),
+                        )
+                        // Behavior switches card
+                        .child(
+                            section_card("COMPORTAMIENTO")
+                                .child(self.switch_row(
+                                    "toggle-autosync",
+                                    "Descargar automáticamente pendientes",
+                                    "Recibe archivos al instante al detectar equipos en red",
+                                    self.cfg_auto_sync,
+                                    th,
+                                    |this, cx| {
+                                        this.cfg_auto_sync = !this.cfg_auto_sync;
+                                        cx.notify();
+                                    },
+                                    cx,
+                                ))
+                                .child(self.switch_row(
+                                    "toggle-notifs",
+                                    "Notificaciones nativas de Windows",
+                                    "Aviso del sistema cuando llega un archivo o mensaje",
+                                    self.cfg_notifications_enabled,
+                                    th,
+                                    |this, cx| {
+                                        this.cfg_notifications_enabled =
+                                            !this.cfg_notifications_enabled;
+                                        cx.notify();
+                                    },
+                                    cx,
+                                ))
+                                .child(self.switch_row(
+                                    "toggle-tray",
+                                    "Mantener en segundo plano (bandeja)",
+                                    "Sigue escuchando envíos con mínimo consumo",
+                                    self.cfg_minimize_to_tray,
+                                    th,
+                                    |this, cx| {
+                                        this.cfg_minimize_to_tray = !this.cfg_minimize_to_tray;
+                                        cx.notify();
+                                    },
+                                    cx,
+                                ))
+                                .child(self.switch_row(
+                                    "toggle-autostart",
+                                    "Iniciar automáticamente con Windows",
+                                    "Arranca el buzón solo al iniciar sesión",
+                                    self.cfg_start_with_windows,
+                                    th,
+                                    |this, cx| {
+                                        this.cfg_start_with_windows = !this.cfg_start_with_windows;
+                                        cx.notify();
+                                    },
+                                    cx,
+                                )),
+                        )
+                        // Preferences & Pairing card
+                        .child(
+                            section_card("PREFERENCIAS Y EMPAREJAMIENTO")
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_1p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(th.text_secondary))
+                                                .child("Auto-limpieza del historial"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1p5()
+                                                .children(
+                                                    [
+                                                        (0u64, "Nunca"),
+                                                        (1, "1 h"),
+                                                        (6, "6 h"),
+                                                        (24, "24 h"),
+                                                        (168, "7 días"),
+                                                    ]
+                                                    .into_iter()
+                                                    .map(|(h, lbl)| {
+                                                        let active =
+                                                            self.cfg_history_retention_hours == h;
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "ret-{h}"
+                                                            )))
+                                                            .h(px(34.0))
+                                                            .px_3p5()
+                                                            .rounded_lg()
+                                                            .flex()
+                                                            .items_center()
+                                                            .cursor_pointer()
+                                                            .bg(rgb(if active {
+                                                                th.accent
+                                                            } else {
+                                                                th.bg_input
+                                                            }))
+                                                            .border_1()
+                                                            .border_color(rgb(if active {
+                                                                th.accent
+                                                            } else {
+                                                                th.border
+                                                            }))
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(if active {
+                                                                th.accent_fg
+                                                            } else {
+                                                                th.text_secondary
+                                                            }))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.cfg_history_retention_hours =
+                                                                        h;
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(lbl)
+                                                    }),
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     div()
                                         .flex()
-                                        .flex_wrap()
+                                        .flex_col()
                                         .gap_1p5()
-                                        .children([(0u64, "Nunca"), (1, "1 h"), (6, "6 h"), (24, "24 h"), (168, "7 días")].into_iter().map(|(h, lbl)| {
-                                            let active = self.cfg_history_retention_hours == h;
+                                        .child(
                                             div()
-                                                .id(SharedString::from(format!("ret-{h}")))
-                                                .px_2p5()
-                                                .py_1()
-                                                .rounded_md()
-                                                .cursor_pointer()
-                                                .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
-                                                .border_1()
-                                                .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
                                                 .text_xs()
-                                                .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.cfg_history_retention_hours = h;
-                                                    cx.notify();
-                                                }))
-                                                .child(lbl)
-                                        })),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Modo de energía (frecuencia de refresco)"),
+                                                .text_color(rgb(th.text_secondary))
+                                                .child("Modo de energía (frecuencia de refresco)"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1p5()
+                                                .children(
+                                                    [
+                                                        (2u64, "Tiempo real (2 s)"),
+                                                        (5, "Equilibrado (5 s)"),
+                                                        (15, "Ahorro (15 s)"),
+                                                    ]
+                                                    .into_iter()
+                                                    .map(|(secs, lbl)| {
+                                                        let active =
+                                                            self.cfg_refresh_interval_secs == secs;
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "pwr-{secs}"
+                                                            )))
+                                                            .h(px(34.0))
+                                                            .px_3p5()
+                                                            .rounded_lg()
+                                                            .flex()
+                                                            .items_center()
+                                                            .cursor_pointer()
+                                                            .bg(rgb(if active {
+                                                                th.accent
+                                                            } else {
+                                                                th.bg_input
+                                                            }))
+                                                            .border_1()
+                                                            .border_color(rgb(if active {
+                                                                th.accent
+                                                            } else {
+                                                                th.border
+                                                            }))
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(if active {
+                                                                th.accent_fg
+                                                            } else {
+                                                                th.text_secondary
+                                                            }))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.cfg_refresh_interval_secs =
+                                                                        secs;
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(lbl)
+                                                    }),
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     div()
                                         .flex()
+                                        .flex_col()
                                         .gap_1p5()
-                                        .children([(2u64, "Tiempo real (2 s)"), (5, "Equilibrado (5 s)"), (15, "Ahorro (15 s)")].into_iter().map(|(secs, lbl)| {
-                                            let active = self.cfg_refresh_interval_secs == secs;
+                                        .child(
                                             div()
-                                                .id(SharedString::from(format!("pwr-{secs}")))
-                                                .px_2p5()
-                                                .py_1()
-                                                .rounded_md()
-                                                .cursor_pointer()
-                                                .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
-                                                .border_1()
-                                                .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
                                                 .text_xs()
-                                                .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.cfg_refresh_interval_secs = secs;
-                                                    cx.notify();
-                                                }))
-                                                .child(lbl)
-                                        })),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
-                                        .child("Modo de recepción"),
+                                                .text_color(rgb(th.text_secondary))
+                                                .child("Modo de recepción"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_1p5()
+                                                .children(
+                                                    [
+                                                        ("auto", "Aceptar siempre"),
+                                                        ("contacts_only", "Solo guardados"),
+                                                    ]
+                                                    .into_iter()
+                                                    .map(|(mode, lbl)| {
+                                                        let m = mode.to_string();
+                                                        let active = self.cfg_receive_mode == mode;
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "rcv-{mode}"
+                                                            )))
+                                                            .h(px(34.0))
+                                                            .px_3p5()
+                                                            .rounded_lg()
+                                                            .flex()
+                                                            .items_center()
+                                                            .cursor_pointer()
+                                                            .bg(rgb(if active {
+                                                                th.accent
+                                                            } else {
+                                                                th.bg_input
+                                                            }))
+                                                            .border_1()
+                                                            .border_color(rgb(if active {
+                                                                th.accent
+                                                            } else {
+                                                                th.border
+                                                            }))
+                                                            .text_xs()
+                                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(if active {
+                                                                th.accent_fg
+                                                            } else {
+                                                                th.text_secondary
+                                                            }))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.cfg_receive_mode =
+                                                                        m.clone();
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(lbl)
+                                                    }),
+                                                ),
+                                        ),
                                 )
                                 .child(
                                     div()
+                                        .id("btn-copy-qr-payload")
+                                        .w_full()
+                                        .h(px(38.0))
+                                        .px_4()
+                                        .rounded_lg()
+                                        .bg(rgb(th.accent_soft))
+                                        .border_1()
+                                        .border_color(rgb(th.accent))
                                         .flex()
-                                        .gap_1p5()
-                                        .children([("auto", "Aceptar siempre"), ("contacts_only", "Solo guardados")].into_iter().map(|(mode, lbl)| {
-                                            let m = mode.to_string();
-                                            let active = self.cfg_receive_mode == mode;
-                                            div()
-                                                .id(SharedString::from(format!("rcv-{mode}")))
-                                                .px_2p5()
-                                                .py_1()
-                                                .rounded_md()
-                                                .cursor_pointer()
-                                                .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
-                                                .border_1()
-                                                .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
-                                                .text_xs()
-                                                .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.cfg_receive_mode = m.clone();
-                                                    cx.notify();
-                                                }))
-                                                .child(lbl)
-                                        })),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("toggle-notifs")
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.cfg_notifications_enabled = !this.cfg_notifications_enabled;
-                                    cx.notify();
-                                }))
-                                .child(div().text_sm().text_color(rgb(if self.cfg_notifications_enabled { ACCENT_EMERALD } else { TEXT_MUTED })).child(if self.cfg_notifications_enabled { "☑" } else { "☐" }))
-                                .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child("Notificaciones nativas de Windows al recibir")),
-                        )
-                        .child(
-                            div()
-                                .id("toggle-tray")
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.cfg_minimize_to_tray = !this.cfg_minimize_to_tray;
-                                    cx.notify();
-                                }))
-                                .child(div().text_sm().text_color(rgb(if self.cfg_minimize_to_tray { ACCENT_EMERALD } else { TEXT_MUTED })).child(if self.cfg_minimize_to_tray { "☑" } else { "☐" }))
-                                .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child("Mantener en segundo plano (bandeja del sistema)")),
-                        )
-                        .child(
-                            div()
-                                .id("toggle-autostart")
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.cfg_start_with_windows = !this.cfg_start_with_windows;
-                                    cx.notify();
-                                }))
-                                .child(div().text_sm().text_color(rgb(if self.cfg_start_with_windows { ACCENT_EMERALD } else { TEXT_MUTED })).child(if self.cfg_start_with_windows { "☑" } else { "☐" }))
-                                .child(div().text_xs().text_color(rgb(TEXT_PRIMARY)).child("Iniciar automáticamente con Windows")),
-                        )
-                        .child(
-                            div()
-                                .id("btn-copy-qr-payload")
-                                .px_3()
-                                .py_1p5()
-                                .rounded_md()
-                                .bg(rgb(0x102a33))
-                                .border_1()
-                                .border_color(rgb(ACCENT_EMERALD))
-                                .text_xs()
-                                .text_color(rgb(ACCENT_EMERALD))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let payload = this.snapshot.config.qr_payload(
-                                        &this.snapshot.local_ip,
-                                        this.snapshot.tailscale_ip.as_deref(),
-                                    );
-                                    cx.write_to_clipboard(ClipboardItem::new_string(payload));
-                                    this.core.set_event("Código de emparejamiento copiado para pegar en el móvil");
-                                    this.refresh(cx);
-                                }))
-                                .child("Copiar código de emparejamiento (para añadir este PC en móvil)"),
-                        )
-                        .child(
-                            div()
-                                .id("toggle-autosync")
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.cfg_auto_sync = !this.cfg_auto_sync;
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(rgb(if self.cfg_auto_sync {
-                                            ACCENT_EMERALD
-                                        } else {
-                                            TEXT_MUTED
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_2()
+                                        .text_xs()
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(th.accent))
+                                        .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(th.bg_card_hover)))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            let payload = this.snapshot.config.qr_payload(
+                                                &this.snapshot.local_ip,
+                                                this.snapshot.tailscale_ip.as_deref(),
+                                            );
+                                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                                payload,
+                                            ));
+                                            this.core.set_event(
+                                                "Código de emparejamiento copiado para el móvil",
+                                            );
+                                            this.refresh(cx);
                                         }))
-                                        .child(if self.cfg_auto_sync { "☑" } else { "☐" }),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .child("Descargar automáticamente pendientes al detectar equipos en red"),
+                                        .child(icon_svg("clipboard", 14.0, th.accent))
+                                        .child("Copiar código de emparejamiento (para añadir en móvil)"),
                                 ),
                         )
+                        // Footer buttons
                         .child(
                             div()
-                                .pt_2()
+                                .pt_1()
                                 .flex()
                                 .justify_end()
                                 .gap_2()
@@ -3838,23 +4127,28 @@ impl RocaBuzonApp {
                                 .child(
                                     div()
                                         .id("btn-save-settings")
-                                        .px_4()
-                                        .py_2()
-                                        .rounded_md()
-                                        .bg(rgb(ACCENT_BLUE))
+                                        .h(px(38.0))
+                                        .px_5()
+                                        .rounded_lg()
+                                        .bg(rgb(th.accent))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .text_sm()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(0xffffff))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(rgb(th.accent_fg))
                                         .cursor_pointer()
+                                        .hover(|s| s.bg(rgb(th.accent_hover)))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.submit_settings(cx);
                                         }))
-                                        .child("Guardar"),
+                                        .child("Guardar cambios"),
                                 ),
                         ),
                     cx,
                 )
-                .into_any_element(),
+                .into_any_element()
+            }
             ModalKind::GroupForm { editing_id } => {
                 let title = if editing_id.is_some() {
                     "Editar grupo"
@@ -3883,7 +4177,7 @@ impl RocaBuzonApp {
                                 .child(
                                     div()
                                         .text_xs()
-                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .text_color(rgb(th.text_secondary))
                                         .child("Equipos en este grupo"),
                                 )
                                 .children(contacts.into_iter().map(|c| {
@@ -3894,7 +4188,7 @@ impl RocaBuzonApp {
                                         .px_3()
                                         .py_2()
                                         .rounded_md()
-                                        .bg(rgb(if checked { 0x1e3a5f } else { BG_CARD }))
+                                        .bg(rgb(if checked { th.accent_soft } else { BG_CARD }))
                                         .border_1()
                                         .border_color(rgb(if checked {
                                             ACCENT_BLUE
@@ -3931,13 +4225,13 @@ impl RocaBuzonApp {
                                         .child(
                                             div()
                                                 .text_sm()
-                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .text_color(rgb(th.text_primary))
                                                 .child(c.name),
                                         )
                                 })),
                         )
                         .when_some(self.form_error.clone(), |this, err| {
-                            this.child(div().text_xs().text_color(rgb(ACCENT_ROSE)).child(err))
+                            this.child(div().text_xs().text_color(rgb(th.rose)).child(err))
                         })
                         .child(
                             div()
@@ -3952,7 +4246,7 @@ impl RocaBuzonApp {
                                         .px_4()
                                         .py_2()
                                         .rounded_md()
-                                        .bg(rgb(ACCENT_BLUE))
+                                        .bg(rgb(th.accent))
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(0xffffff))
@@ -3978,7 +4272,7 @@ impl RocaBuzonApp {
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(TEXT_SECONDARY))
+                                .text_color(rgb(th.text_secondary))
                                 .child(format!(
                                     "Tienes {pending} envío(s) pendiente(s) en cola. Si cierras ahora, no se entregarán hasta que vuelvas a abrir RocaBuzon."
                                 )),
@@ -3995,7 +4289,7 @@ impl RocaBuzonApp {
                                         .px_4()
                                         .py_2()
                                         .rounded_md()
-                                        .bg(rgb(ACCENT_BLUE))
+                                        .bg(rgb(th.accent))
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(rgb(0xffffff))
@@ -4014,10 +4308,10 @@ impl RocaBuzonApp {
                                         .rounded_md()
                                         .bg(rgb(0x4a1d28))
                                         .border_1()
-                                        .border_color(rgb(ACCENT_ROSE))
+                                        .border_color(rgb(th.rose))
                                         .text_sm()
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(ACCENT_ROSE))
+                                        .text_color(rgb(th.rose))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, window, _cx| {
                                             this.force_close = true;
@@ -4060,9 +4354,9 @@ impl RocaBuzonApp {
                             .max_h(px(680.0))
                             .p_4()
                             .rounded_xl()
-                            .bg(rgb(BG_MODAL))
+                            .bg(rgb(th.bg_modal))
                             .border_1()
-                            .border_color(rgb(BORDER))
+                            .border_color(rgb(th.border))
                             .flex()
                             .flex_col()
                             .gap_3()
@@ -4081,13 +4375,13 @@ impl RocaBuzonApp {
                                                 div()
                                                     .text_sm()
                                                     .font_weight(gpui::FontWeight::BOLD)
-                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .text_color(rgb(th.text_primary))
                                                     .child(title),
                                             )
                                             .child(
                                                 div()
                                                     .text_xs()
-                                                    .text_color(rgb(TEXT_MUTED))
+                                                    .text_color(rgb(th.text_muted))
                                                     .child(size_lbl),
                                             ),
                                     )
@@ -4105,7 +4399,7 @@ impl RocaBuzonApp {
                                                     .rounded_md()
                                                     .bg(rgb(0x253042))
                                                     .text_xs()
-                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .text_color(rgb(th.text_primary))
                                                     .cursor_pointer()
                                                     .hover(|s| s.bg(rgb(0x314059)))
                                                     .on_click(move |_, _, _| {
@@ -4121,7 +4415,7 @@ impl RocaBuzonApp {
                                                     .rounded_md()
                                                     .bg(rgb(0x253042))
                                                     .text_xs()
-                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .text_color(rgb(th.text_primary))
                                                     .cursor_pointer()
                                                     .hover(|s| s.bg(rgb(0x314059)))
                                                     .on_click(move |_, _, _| {
@@ -4135,7 +4429,7 @@ impl RocaBuzonApp {
                                                     .px_3()
                                                     .py_1p5()
                                                     .rounded_md()
-                                                    .bg(rgb(ACCENT_BLUE))
+                                                    .bg(rgb(th.accent))
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                                     .text_color(rgb(0xffffff))
@@ -4155,9 +4449,9 @@ impl RocaBuzonApp {
                                     .min_h_0()
                                     .w_full()
                                     .rounded_lg()
-                                    .bg(rgb(BG_MAIN))
+                                    .bg(rgb(th.bg_main))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .overflow_hidden()
                                     .flex()
                                     .items_center()
@@ -4184,31 +4478,37 @@ impl RocaBuzonApp {
         content: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let th = self.palette();
+        let width = if matches!(self.modal, ModalKind::SettingsForm) {
+            600.0
+        } else {
+            520.0
+        };
         div()
             .absolute()
             .top_0()
             .left_0()
             .w_full()
             .h_full()
-            .bg(gpui::rgba(0x000000a8))
+            .bg(gpui::rgba(0x000000b0))
             .flex()
             .items_center()
             .justify_center()
             .p_5()
             .child(
                 div()
-                    .w(px(520.0))
+                    .w(px(width))
                     .max_w_full()
-                    .max_h(px(620.0))
+                    .max_h(px(640.0))
                     .overflow_hidden()
                     .p_5()
-                    .rounded_xl()
-                    .bg(rgb(BG_MODAL))
+                    .rounded_2xl()
+                    .bg(rgb(th.bg_modal))
                     .border_1()
-                    .border_color(rgb(BORDER))
+                    .border_color(rgb(th.border))
                     .flex()
                     .flex_col()
-                    .gap_4()
+                    .gap_3p5()
                     .child(
                         div()
                             .w_full()
@@ -4218,28 +4518,46 @@ impl RocaBuzonApp {
                             .gap_3()
                             .child(
                                 div()
-                                    .text_base()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .child(title.to_string()),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2p5()
+                                    .when(matches!(self.modal, ModalKind::SettingsForm), |d| {
+                                        d.child(
+                                            div()
+                                                .w(px(32.0))
+                                                .h(px(32.0))
+                                                .rounded_lg()
+                                                .bg(rgb(th.accent_soft))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(icon_svg("settings", 16.0, th.accent)),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(th.text_primary))
+                                            .child(title.to_string()),
+                                    ),
                             )
                             .child(
                                 div()
                                     .id("btn-modal-close-x")
-                                    .w(px(28.0))
-                                    .h(px(28.0))
-                                    .rounded_md()
-                                    .bg(rgb(BG_CARD))
+                                    .w(px(32.0))
+                                    .h(px(32.0))
+                                    .rounded_lg()
+                                    .bg(rgb(th.bg_card))
                                     .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .border_color(rgb(th.border))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .flex_shrink_0()
                                     .cursor_pointer()
                                     .hover(|s| {
-                                        s.bg(rgb(0x451a25))
-                                            .border_color(rgb(ACCENT_ROSE))
+                                        s.bg(rgb(th.rose_dark)).border_color(rgb(th.rose))
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.modal = ModalKind::None;
@@ -4247,7 +4565,7 @@ impl RocaBuzonApp {
                                         this.preview_image = None;
                                         cx.notify();
                                     }))
-                                    .child(icon_svg("close", 14.0, TEXT_SECONDARY)),
+                                    .child(icon_svg("close", 15.0, th.text_secondary)),
                             ),
                     )
                     .child(
@@ -4272,6 +4590,7 @@ impl RocaBuzonApp {
         field: ActiveField,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let th = self.palette();
         let focused = self.active_field == Some(field);
         let is_empty = value.is_empty();
         let caret = if self.cursor_blink_on { "|" } else { " " };
@@ -4295,7 +4614,7 @@ impl RocaBuzonApp {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(TEXT_SECONDARY))
+                    .text_color(rgb(th.text_secondary))
                     .child(label.to_string()),
             )
             .child(
@@ -4303,21 +4622,23 @@ impl RocaBuzonApp {
                     .id(SharedString::from(format!("input-{label}")))
                     .w_full()
                     .min_w_0()
+                    .h(px(36.0))
                     .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .bg(rgb(BG_INPUT))
+                    .rounded_lg()
+                    .bg(rgb(th.bg_input))
                     .border_1()
-                    .border_color(rgb(if focused { BORDER_FOCUS } else { BORDER }))
+                    .border_color(rgb(if focused { th.border_focus } else { th.border }))
+                    .flex()
+                    .items_center()
                     .text_sm()
                     .text_color(rgb(if is_empty {
                         if focused {
-                            TEXT_SECONDARY
+                            th.text_secondary
                         } else {
-                            TEXT_MUTED
+                            th.text_muted
                         }
                     } else {
-                        TEXT_PRIMARY
+                        th.text_primary
                     }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -4336,14 +4657,15 @@ impl RocaBuzonApp {
         for_settings: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let th = self.palette();
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap_1p5()
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(TEXT_SECONDARY))
+                    .text_color(rgb(th.text_secondary))
                     .child("Icono"),
             )
             .child(
@@ -4356,18 +4678,31 @@ impl RocaBuzonApp {
                         let active = selected == *key;
                         div()
                             .id(SharedString::from(format!("icon-{for_settings}-{key}")))
+                            .h(px(32.0))
                             .px_2p5()
-                            .py_1()
-                            .rounded_md()
+                            .rounded_lg()
                             .cursor_pointer()
-                            .bg(rgb(if active { 0x1e3a5f } else { BG_INPUT }))
+                            .bg(rgb(if active {
+                                th.accent_soft
+                            } else {
+                                th.bg_input
+                            }))
                             .border_1()
-                            .border_color(rgb(if active { ACCENT_BLUE } else { BORDER }))
+                            .border_color(rgb(if active { th.accent } else { th.border }))
                             .flex()
                             .items_center()
                             .gap_1p5()
                             .text_xs()
-                            .text_color(rgb(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }))
+                            .font_weight(if active {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(rgb(if active {
+                                th.text_primary
+                            } else {
+                                th.text_secondary
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if for_settings {
                                     this.cfg_icon = k.clone();
@@ -4379,7 +4714,11 @@ impl RocaBuzonApp {
                             .child(icon_svg(
                                 key,
                                 14.0,
-                                if active { 0x93c5fd } else { TEXT_SECONDARY },
+                                if active {
+                                    th.accent
+                                } else {
+                                    th.text_secondary
+                                },
                             ))
                             .child(*label)
                     })),
@@ -4387,18 +4726,23 @@ impl RocaBuzonApp {
     }
 
     fn btn_secondary(&self, label: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let th = self.palette();
         div()
             .id(SharedString::from(format!("btn-cancel-{label}")))
+            .h(px(38.0))
             .px_4()
-            .py_2()
-            .rounded_md()
-            .bg(rgb(BG_CARD))
+            .rounded_lg()
+            .bg(rgb(th.bg_card))
             .border_1()
-            .border_color(rgb(BORDER))
+            .border_color(rgb(th.border))
+            .flex()
+            .items_center()
+            .justify_center()
             .text_sm()
-            .text_color(rgb(TEXT_SECONDARY))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(th.text_secondary))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
+            .hover(|s| s.bg(rgb(th.bg_card_hover)).text_color(rgb(th.text_primary)))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.modal = ModalKind::None;
                 this.active_field = None;
@@ -4410,6 +4754,7 @@ impl RocaBuzonApp {
 
 impl Render for RocaBuzonApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let th = self.palette();
         div()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::handle_key_down))
@@ -4421,8 +4766,8 @@ impl Render for RocaBuzonApp {
             .size_full()
             .overflow_hidden()
             .flex()
-            .bg(rgb(BG_MAIN))
-            .text_color(rgb(TEXT_PRIMARY))
+            .bg(rgb(th.bg_main))
+            .text_color(rgb(th.text_primary))
             .child(self.render_sidebar(cx))
             .child(self.render_main(cx))
             .child(self.render_modal(cx))

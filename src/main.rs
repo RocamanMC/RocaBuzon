@@ -5,6 +5,7 @@ mod model;
 mod net;
 mod state;
 mod store;
+mod theme;
 mod ui;
 
 use crate::net::spawn_p2p_engine;

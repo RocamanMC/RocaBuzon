@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RocaBuzon — Rediseño de Ajustes y Paletas</title>
+<style>
+  :root {
+    --bg: #111315;
+    --surface: #181b1f;
+    --card: #1f2329;
+    --input: #14171a;
+    --border: #2c323b;
+    --text: #f1f3f5;
+    --text2: #a0a8b4;
+    --text3: #6c7482;
+    --accent: #10b981;
+    --accent-soft: rgba(16, 185, 129, 0.16);
+    --accent-fg: #062118;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  /* Theme picker bar */
+  .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .bar-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted-foreground, var(--text2));
+  }
+  .themes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .tbtn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text2);
+    border-radius: 999px;
+    padding: 5px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tbtn.active {
+    border-color: var(--accent);
+    color: var(--text);
+    background: var(--accent-soft);
+  }
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    display: inline-block;
+  }
+
+  /* Modal preview */
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .m-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .m-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .m-ico {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .m-title { font-size: 16px; font-weight: 700; color: var(--text); }
+  .m-sub { font-size: 11px; color: var(--text3); }
+  .m-close {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .m-body {
+    padding: 14px 18px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 580px) {
+    .m-body { grid-template-columns: 1fr; }
+  }
+
+  .sec {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sec.full { grid-column: 1 / -1; }
+  .sec-h {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .lbl { font-size: 11.5px; color: var(--text2); font-weight: 500; }
+  .inp {
+    height: 36px;
+    padding: 0 11px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--input);
+    color: var(--text);
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .inp.muted { color: var(--text3); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .inp-row { display: flex; gap: 8px; }
+  .inp-row .inp { flex: 1; min-width: 0; }
+  .btn-pick {
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  /* Icon grid */
+  .ico-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .ico-chip {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--input);
+    color: var(--text2);
+    font-size: 11.5px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  .ico-chip.active {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  /* Big clean segmented controls */
+  .seg {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .seg button {
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--input);
+    color: var(--text2);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .seg button.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-fg);
+  }
+
+  /* REAL modern switches instead of tiny checkboxes */
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+    cursor: pointer;
+  }
+  .toggle-row:last-child { border-bottom: 0; padding-bottom: 0; }
+  .t-txt { display: flex; flex-direction: column; gap: 1px; }
+  .t-main { font-size: 12.5px; font-weight: 600; color: var(--text); }
+  .t-sub { font-size: 10.5px; color: var(--text3); }
+  .switch {
+    width: 44px;
+    height: 24px;
+    border-radius: 999px;
+    background: #2f3540;
+    position: relative;
+    flex-shrink: 0;
+    transition: background 0.16s ease;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background: #cfd4dc;
+    transition: transform 0.16s ease, background 0.16s ease;
+  }
+  .switch.on {
+    background: var(--accent);
+  }
+  .switch.on::after {
+    transform: translateX(20px);
+    background: #ffffff;
+  }
+
+  /* QR / pair button */
+  .btn-qr {
+    height: 38px;
+    padding: 0 14px;
+    border-radius: 10px;
+    border: 1px solid var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    width: 100%;
+  }
+
+  /* Footer */
+  .m-foot {
+    padding: 12px 18px;
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .cmp-inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--text3);
+  }
+  .old-chk { font-size: 13px; color: #64748b; }
+  .f-btns { display: flex; gap: 8px; }
+  .btn-cancel {
+    height: 38px;
+    padding: 0 16px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text2);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-save {
+    height: 38px;
+    padding: 0 20px;
+    border-radius: 10px;
+    border: 0;
+    background: var(--accent);
+    color: var(--accent-fg);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <span class="bar-title">Prueba una paleta de color (haz clic en los interruptores y botones)</span>
+    <div class="themes">
+      <button class="tbtn active" onclick="setTheme('roca', this)"><span class="swatch" style="background:#10b981"></span>Verde Roca</button>
+      <button class="tbtn" onclick="setTheme('ambar', this)"><span class="swatch" style="background:#f59e0b"></span>Ámbar</button>
+      <button class="tbtn" onclick="setTheme('mono', this)"><span class="swatch" style="background:#e4e4e7"></span>Obsidiana</button>
+      <button class="tbtn" onclick="setTheme('teal', this)"><span class="swatch" style="background:#14b8a6"></span>Turquesa</button>
+    </div>
+  </div>
+
+  <div class="modal">
+    <div class="m-head">
+      <div class="m-title-wrap">
+        <div class="m-ico">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </div>
+        <div>
+          <div class="m-title">Ajustes de este equipo</div>
+          <div class="m-sub">Configuración local · sin reiniciar la app</div>
+        </div>
+      </div>
+      <button class="m-close" title="Cerrar">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+
+    <div class="m-body">
+      <!-- Equipo -->
+      <div class="sec">
+        <div class="sec-h">Equipo e identidad</div>
+        <div class="field">
+          <span class="lbl">Nombre visible en la red</span>
+          <div class="inp">ROCAPC</div>
+        </div>
+        <div class="field">
+          <span class="lbl">Icono</span>
+          <div class="ico-grid">
+            <span class="ico-chip active">PC</span>
+            <span class="ico-chip">Portátil</span>
+            <span class="ico-chip">Móvil</span>
+            <span class="ico-chip">Servidor</span>
+            <span class="ico-chip">Casa</span>
+            <span class="ico-chip">Gaming</span>
+          </div>
+        </div>
+        <div class="field">
+          <span class="lbl">Carpeta de descargas</span>
+          <div class="inp-row">
+            <div class="inp">E:\Downloads\RocaBuzon</div>
+            <button class="btn-pick">Elegir</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Red y seguridad -->
+      <div class="sec">
+        <div class="sec-h">Red y seguridad</div>
+        <div class="field">
+          <span class="lbl">Subred / VLAN (opcional)</span>
+          <div class="inp muted">ej. casa, familia</div>
+        </div>
+        <div class="field">
+          <span class="lbl">PIN / Contraseña (opcional)</span>
+          <div class="inp muted">Deja vacío para red abierta</div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <span class="lbl">Puerto TCP</span>
+            <div class="inp">42778</div>
+          </div>
+          <div class="field">
+            <span class="lbl">Puerto UDP</span>
+            <div class="inp">42777</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Comportamiento (Switches grandes) -->
+      <div class="sec full">
+        <div class="sec-h">Comportamiento (interruptores grandes en vez de ☑)</div>
+        <div class="toggle-row" onclick="flip(this)">
+          <div class="t-txt">
+            <span class="t-main">Descargar automáticamente pendientes</span>
+            <span class="t-sub">Recibe archivos al instante cuando se conecta otro equipo</span>
+          </div>
+          <div class="switch on"></div>
+        </div>
+        <div class="toggle-row" onclick="flip(this)">
+          <div class="t-txt">
+            <span class="t-main">Notificaciones nativas de Windows</span>
+            <span class="t-sub">Aviso en el sistema cuando llega una foto, carpeta o mensaje</span>
+          </div>
+          <div class="switch on"></div>
+        </div>
+        <div class="toggle-row" onclick="flip(this)">
+          <div class="t-txt">
+            <span class="t-main">Mantener en segundo plano (bandeja)</span>
+            <span class="t-sub">Sigue esperando envíos con mínimo consumo</span>
+          </div>
+          <div class="switch"></div>
+        </div>
+        <div class="toggle-row" onclick="flip(this)">
+          <div class="t-txt">
+            <span class="t-main">Iniciar automáticamente con Windows</span>
+            <span class="t-sub">Arranca el buzón solo al encender el PC</span>
+          </div>
+          <div class="switch"></div>
+        </div>
+      </div>
+
+      <!-- Preferencias (botones cómodos) -->
+      <div class="sec full">
+        <div class="sec-h">Preferencias y emparejamiento</div>
+        <div class="row2">
+          <div class="field">
+            <span class="lbl">Auto-limpieza del historial</span>
+            <div class="seg">
+              <button>Nunca</button>
+              <button class="active">24 h</button>
+              <button>7 días</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="lbl">Modo de energía</span>
+            <div class="seg">
+              <button class="active">2 s</button>
+              <button>5 s</button>
+              <button>15 s</button>
+            </div>
+          </div>
+        </div>
+        <div class="row2" style="align-items:end">
+          <div class="field">
+            <span class="lbl">Modo de recepción</span>
+            <div class="seg">
+              <button class="active">Aceptar siempre</button>
+              <button>Solo guardados</button>
+            </div>
+          </div>
+          <button class="btn-qr">Copiar código de emparejamiento (móvil)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="m-foot">
+      <div class="cmp-inline">
+        <span>Antes: <span class="old-chk">☑</span> pequeño</span>
+        <span>→ Ahora:</span>
+        <div class="switch on" style="transform:scale(0.78);transform-origin:left center"></div>
+      </div>
+      <div class="f-btns">
+        <button class="btn-cancel">Cancelar</button>
+        <button class="btn-save">Guardar cambios</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const THEMES = {
+    roca:  { bg:'#111315', surface:'#181b1f', card:'#1f2329', input:'#14171a', border:'#2c323b', accent:'#10b981', soft:'rgba(16,185,129,0.16)', fg:'#062118' },
+    ambar: { bg:'#141210', surface:'#1b1815', card:'#231f1b', input:'#161310', border:'#332c25', accent:'#f59e0b', soft:'rgba(245,158,11,0.16)', fg:'#261702' },
+    mono:  { bg:'#0e0e10', surface:'#161619', card:'#1e1e22', input:'#121215', border:'#2c2c32', accent:'#e4e4e7', soft:'rgba(228,228,231,0.14)', fg:'#111113' },
+    teal:  { bg:'#0f1415', surface:'#151c1e', card:'#1b2427', input:'#111719', border:'#263438', accent:'#14b8a6', soft:'rgba(20,184,166,0.16)', fg:'#04211e' },
+  };
+  function setTheme(id, btn) {
+    const t = THEMES[id];
+    const r = document.documentElement.style;
+    r.setProperty('--bg', t.bg);
+    r.setProperty('--surface', t.surface);
+    r.setProperty('--card', t.card);
+    r.setProperty('--input', t.input);
+    r.setProperty('--border', t.border);
+    r.setProperty('--accent', t.accent);
+    r.setProperty('--accent-soft', t.soft);
+    r.setProperty('--accent-fg', t.fg);
+    document.querySelectorAll('.tbtn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+  function flip(row) {
+    row.querySelector('.switch').classList.toggle('on');
+  }
+  document.querySelectorAll('.seg').forEach(group => {
+    group.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        group.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+  });
+</script>
+</body>
+</html>
