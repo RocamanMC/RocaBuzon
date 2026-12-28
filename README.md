@@ -45,7 +45,7 @@
 
 - **P2P sin servidor central:** cada equipo guarda su propia cola de salida y entrega al instante cuando el destinatario se conecta.
 - **Wi-Fi (LAN) + VPN:** funciona tanto en la misma red local (descubrimiento automático por UDP `42777`) como a través de VPN (`Tailscale`, `ZeroTier`, `WireGuard`, etc.) guardando ambas IPs por dispositivo sin sobrescribirse.
-- **Flujo estilo LocalSend:** primero eliges **Archivo**, **Carpeta** (se comprime automáticamente a `.zip`), **Texto** o **Pegar**, y luego eliges a qué equipo enviárselo.
+- **Flujo estilo LocalSend:** primero eliges **Archivo**, **Carpeta** (se envía archivo por archivo sin `.zip`, recreando la estructura real), **Texto** o **Pegar**, y luego eliges a qué equipo enviárselo.
 - **Drag & Drop en Windows:** arrastra archivos o carpetas directamente sobre la ventana de RocaBuzon.
 - **Compartir desde Android:** usa **Compartir → RocaBuzon** desde Galería, Chrome, WhatsApp o cualquier app.
 - **Copiar texto, abrir enlaces y visor de fotos:** botón **Copiar** en mensajes, **Abrir enlace** automático para URLs y **Ver foto** integrado para imágenes (`PNG`, `JPG`, `WEBP`, `GIF`, `BMP`).
