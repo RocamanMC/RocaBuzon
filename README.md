@@ -8,7 +8,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/rocabuzon.exe">
+    <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/roca.RocaBuzon.exe">
       <img src="https://img.shields.io/badge/Descargar_Windows-.exe-3B82F6?style=for-the-badge&logo=windows&logoColor=white" alt="Descargar para Windows (.exe)" />
     </a>
     &nbsp;
@@ -68,7 +68,7 @@
 ```powershell
 cargo build --release
 ```
-El ejecutable portable se genera en `target\release\rocabuzon.exe`.
+El ejecutable portable se genera en `target\release\roca.RocaBuzon.exe`.
 
 ### Android (Kotlin + Jetpack Compose)
 ```powershell
