@@ -144,6 +144,7 @@ pub struct RocaBuzonApp {
     // Lightweight UI animation & caret state
     cursor_blink_on: bool,
     empty_anim_phase: f32,
+    empty_anim_start: std::time::Instant,
 }
 
 impl Focusable for RocaBuzonApp {
@@ -166,12 +167,16 @@ impl RocaBuzonApp {
         let core_poll = Arc::clone(&core);
         let mut rx = event_rx;
         cx.spawn(async move |this, cx| {
-            let mut ticks: u64 = 0;
+            let mut last_blink = std::time::Instant::now();
+            let mut fast_mode = true;
             loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(90))
-                    .await;
-                ticks = ticks.wrapping_add(1);
+                let wait = if fast_mode {
+                    Duration::from_millis(16) // ~60 FPS only while empty state radar is visible
+                } else {
+                    Duration::from_millis(180)
+                };
+                cx.background_executor().timer(wait).await;
+
                 let mut dirty = false;
                 while let Ok(_evt) = rx.try_recv() {
                     dirty = true;
@@ -181,26 +186,37 @@ impl RocaBuzonApp {
                 } else {
                     None
                 };
-                let blink_tick = ticks % 6 == 0; // ~540ms
-                let _ = this.update(cx, |view, cx| {
+                let blink_due = last_blink.elapsed() >= Duration::from_millis(530);
+                if blink_due {
+                    last_blink = std::time::Instant::now();
+                }
+
+                let mut next_fast = false;
+                let ok = this.update(cx, |view, cx| {
                     let mut need_notify = false;
                     if let Some(snap) = snap_opt {
                         view.snapshot = snap;
                         need_notify = true;
                     }
-                    if view.active_field.is_some() && blink_tick {
+                    if view.active_field.is_some() && blink_due {
                         view.cursor_blink_on = !view.cursor_blink_on;
                         need_notify = true;
                     }
-                    if view.main_mode == MainViewMode::Inbox && view.snapshot.items.is_empty() {
-                        view.empty_anim_phase =
-                            (view.empty_anim_phase + 0.14) % std::f32::consts::TAU;
+                    let show_radar =
+                        view.main_mode == MainViewMode::Inbox && view.snapshot.items.is_empty();
+                    next_fast = show_radar;
+                    if show_radar {
+                        view.empty_anim_phase = view.empty_anim_start.elapsed().as_secs_f32();
                         need_notify = true;
                     }
                     if need_notify {
                         cx.notify();
                     }
                 });
+                if ok.is_err() {
+                    break;
+                }
+                fast_mode = next_fast;
             }
         })
         .detach();
@@ -255,6 +271,7 @@ impl RocaBuzonApp {
             card_thumbs: std::collections::HashMap::new(),
             cursor_blink_on: true,
             empty_anim_phase: 0.0,
+            empty_anim_start: std::time::Instant::now(),
         }
     }
 
@@ -2065,13 +2082,18 @@ impl RocaBuzonApp {
                         .flex_col()
                         .gap_2p5()
                         .when(!has_items, |this| {
-                            let phase = self.empty_anim_phase;
-                            let bob = (phase.sin() * 6.0) as f32;
-                            let pulse = 0.5 + 0.5 * (phase * 1.4).cos();
-                            let halo_size = 92.0 + pulse * 14.0;
-                            let orb_x = phase.cos() * 44.0;
-                            let orb_y = phase.sin() * 44.0;
-                            let logo_size = 64.0 + pulse * 3.0;
+                            let t = self.empty_anim_phase;
+                            // Two smooth, concentric radar waves (LocalSend style) at 60 FPS
+                            let p1 = (t * 0.48).fract();
+                            let p2 = (t * 0.48 + 0.5).fract();
+                            let ring1_size = 76.0 + p1 * 96.0;
+                            let ring2_size = 76.0 + p2 * 96.0;
+                            let ring1_alpha = (1.0 - p1).powi(2) * 0.55;
+                            let ring2_alpha = (1.0 - p2).powi(2) * 0.55;
+                            let box_size = 180.0_f32;
+                            let center = box_size * 0.5;
+                            let logo_size = 72.0_f32;
+                            let bob = (t * 1.9).sin() * 2.5;
                             this.child(
                                 div()
                                     .mt_10()
@@ -2087,40 +2109,52 @@ impl RocaBuzonApp {
                                     .child(
                                         div()
                                             .relative()
-                                            .w(px(120.0))
-                                            .h(px(120.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            // Outer soft pulsing ring
-                                            .child(
-                                                div()
-                                                    .w(px(halo_size))
-                                                    .h(px(halo_size))
-                                                    .rounded_full()
-                                                    .border_1()
-                                                    .border_color(rgb(0x254d7a))
-                                                    .bg(rgb(0x101c2d))
-                                                    .opacity(0.45 + pulse * 0.35),
-                                            )
-                                            // Orbiting pebble dot
+                                            .w(px(box_size))
+                                            .h(px(box_size))
+                                            // Radar wave 1 (exact center)
                                             .child(
                                                 div()
                                                     .absolute()
-                                                    .left(px(55.0 + orb_x))
-                                                    .top(px(55.0 + orb_y))
-                                                    .w(px(9.0))
-                                                    .h(px(9.0))
+                                                    .left(px(center - ring1_size * 0.5))
+                                                    .top(px(center - ring1_size * 0.5))
+                                                    .w(px(ring1_size))
+                                                    .h(px(ring1_size))
                                                     .rounded_full()
-                                                    .bg(rgb(ACCENT_BLUE))
-                                                    .opacity(0.7 + pulse * 0.3),
+                                                    .border_2()
+                                                    .border_color(rgb(ACCENT_BLUE))
+                                                    .opacity(ring1_alpha),
                                             )
-                                            // Floating RocaBuzon rock logo
+                                            // Radar wave 2 (exact center, phase offset 0.5)
                                             .child(
                                                 div()
                                                     .absolute()
-                                                    .top(px(28.0 + bob))
-                                                    .left(px((120.0 - logo_size) * 0.5))
+                                                    .left(px(center - ring2_size * 0.5))
+                                                    .top(px(center - ring2_size * 0.5))
+                                                    .w(px(ring2_size))
+                                                    .h(px(ring2_size))
+                                                    .rounded_full()
+                                                    .border_2()
+                                                    .border_color(rgb(ACCENT_EMERALD))
+                                                    .opacity(ring2_alpha),
+                                            )
+                                            // Soft glow backdrop behind logo (exact center)
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left(px(center - 42.0))
+                                                    .top(px(center - 42.0))
+                                                    .w(px(84.0))
+                                                    .h(px(84.0))
+                                                    .rounded_2xl()
+                                                    .bg(rgb(0x132033))
+                                                    .opacity(0.65),
+                                            )
+                                            // Centered RocaBuzon icon with gentle micro-float
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left(px(center - logo_size * 0.5))
+                                                    .top(px(center - logo_size * 0.5 + bob))
                                                     .child(
                                                         img(Arc::clone(&self.logo_image))
                                                             .w(px(logo_size))
