@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 description = "Buzón P2P asíncrono en red local con Rust y GPUI"
 
+[[bin]]
+name = "RocaBuzon"
+path = "src/main.rs"
+
 [dependencies]
 anyhow = "1.0"
 dirs = "4.0"
