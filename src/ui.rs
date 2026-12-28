@@ -281,7 +281,7 @@ impl RocaBuzonApp {
             cfg_notifications_enabled: cfg.notifications_enabled,
             cfg_minimize_to_tray: cfg.minimize_to_tray,
             cfg_start_with_windows: cfg.start_with_windows,
-            cfg_theme: cfg.theme,
+            cfg_theme: theme_palette(&cfg.theme).id.to_string(),
             grp_name: String::new(),
             grp_icon: "family".to_string(),
             grp_member_ids: Vec::new(),
@@ -498,7 +498,7 @@ impl RocaBuzonApp {
         self.cfg_notifications_enabled = cfg.notifications_enabled;
         self.cfg_minimize_to_tray = cfg.minimize_to_tray;
         self.cfg_start_with_windows = cfg.start_with_windows;
-        self.cfg_theme = cfg.theme;
+        self.cfg_theme = theme_palette(&cfg.theme).id.to_string();
         self.form_error = None;
         self.modal = ModalKind::SettingsForm;
         self.active_field = Some(ActiveField::SettingsName);
@@ -3689,6 +3689,11 @@ impl RocaBuzonApp {
                                                 .hover(|s| s.bg(rgb(th.bg_card_hover)))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.cfg_theme = tid.clone();
+                                                    let mut next_cfg = this.snapshot.config.clone();
+                                                    next_cfg.theme = tid.clone();
+                                                    if this.core.update_config(next_cfg).is_ok() {
+                                                        this.snapshot = this.core.snapshot();
+                                                    }
                                                     cx.notify();
                                                 }))
                                                 .child(

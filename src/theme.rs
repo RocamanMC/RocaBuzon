@@ -25,15 +25,17 @@ pub struct ThemePalette {
 }
 
 pub const THEME_IDS: &[(&str, &str, u32)] = &[
-    ("esmeralda", "Esmeralda", 0x10b981),
-    ("ambar", "Ámbar", 0xf59e0b),
     ("turquesa", "Turquesa", 0x10d694),
+    ("ambar", "Ámbar", 0xf59e0b),
+    ("azul", "Azul", 0x3b82f6),
+    ("esmeralda", "Esmeralda", 0x10b981),
 ];
 
 pub fn theme_palette(id: &str) -> ThemePalette {
     match id {
         "esmeralda" | "verde_roca" => VERDE_ROCA,
         "ambar" => AMBAR,
+        "azul" => AZUL,
         "turquesa" | "rocarust" => ROCARUST,
         _ => ROCARUST,
     }
@@ -87,6 +89,31 @@ pub const AMBAR: ThemePalette = ThemePalette {
     rose: 0xe55b73,
     rose_dark: 0x3d1c22,
     switch_off: 0x38312a,
+};
+
+pub const AZUL: ThemePalette = ThemePalette {
+    id: "azul",
+    label: "Azul",
+    bg_main: 0x0b0f14,
+    bg_sidebar: 0x0f151d,
+    bg_card: 0x121a24,
+    bg_card_hover: 0x192331,
+    bg_input: 0x0d131b,
+    bg_modal: 0x121a24,
+    border: 0x1d2735,
+    border_focus: 0x3b82f6,
+    text_primary: 0xe8edf5,
+    text_secondary: 0x93a3b8,
+    text_muted: 0x5d6d82,
+    accent: 0x3b82f6,
+    accent_hover: 0x2563eb,
+    accent_soft: 0x1e3a5f,
+    accent_fg: 0xffffff,
+    secondary_accent: 0x38bdf8,
+    amber: 0xf59e0b,
+    rose: 0xe55b73,
+    rose_dark: 0x451a25,
+    switch_off: 0x2a3444,
 };
 
 // Oficial "Estilo RocaRust" (Deep Ocean-Teal & Cyan-Emerald)
