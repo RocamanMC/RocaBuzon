@@ -68,6 +68,22 @@
 
 > En Windows, la primera vez que lo abras pulsa **Permitir acceso** en **Red privada** en el Firewall de Windows.
 
+## Cómo ejecutar en Linux
+
+El binario **`RocaBuzon-linux-x86_64`** es portable (64 bits `x86_64`) y funciona en **Ubuntu 22.04/24.04+**, **Linux Mint**, **Pop!_OS**, **Debian 12+**, **Fedora**, **Arch**, etc. *(no compatible con ARM64/Raspberry Pi)*.
+
+```bash
+chmod +x RocaBuzon-linux-x86_64
+./RocaBuzon-linux-x86_64
+```
+
+- **Dependencias recomendadas** (suelen venir ya instaladas): `libnotify-bin` (para notificaciones), `xdg-utils` (para abrir archivos/enlaces) y drivers gráficos con soporte **Vulkan / Wayland / X11**.
+- **Si usas Firewall (`ufw`)**:
+  ```bash
+  sudo ufw allow 42777/udp
+  sudo ufw allow 42778/tcp
+  ```
+
 ## Compilar desde código fuente
 
 ### Windows (Rust + GPUI)
