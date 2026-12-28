@@ -223,7 +223,7 @@ impl RocaBuzonApp {
 
         let logo_image = Arc::new(Image::from_bytes(
             ImageFormat::Png,
-            include_bytes!("../assets/rocabuzon_icon.png").to_vec(),
+            include_bytes!("../assets/rocabuzon_mailbox.png").to_vec(),
         ));
 
         Self {
@@ -2086,14 +2086,13 @@ impl RocaBuzonApp {
                             // Two smooth, concentric radar waves (LocalSend style) at 60 FPS
                             let p1 = (t * 0.48).fract();
                             let p2 = (t * 0.48 + 0.5).fract();
-                            let ring1_size = 76.0 + p1 * 96.0;
-                            let ring2_size = 76.0 + p2 * 96.0;
+                            let ring1_size = 82.0 + p1 * 96.0;
+                            let ring2_size = 82.0 + p2 * 96.0;
                             let ring1_alpha = (1.0 - p1).powi(2) * 0.55;
                             let ring2_alpha = (1.0 - p2).powi(2) * 0.55;
-                            let box_size = 180.0_f32;
+                            let box_size = 184.0_f32;
                             let center = box_size * 0.5;
-                            let logo_size = 72.0_f32;
-                            let bob = (t * 1.9).sin() * 2.5;
+                            let logo_size = 82.0_f32;
                             this.child(
                                 div()
                                     .mt_10()
@@ -2137,29 +2136,16 @@ impl RocaBuzonApp {
                                                     .border_color(rgb(ACCENT_EMERALD))
                                                     .opacity(ring2_alpha),
                                             )
-                                            // Soft glow backdrop behind logo (exact center)
-                                            .child(
-                                                div()
-                                                    .absolute()
-                                                    .left(px(center - 42.0))
-                                                    .top(px(center - 42.0))
-                                                    .w(px(84.0))
-                                                    .h(px(84.0))
-                                                    .rounded_2xl()
-                                                    .bg(rgb(0x132033))
-                                                    .opacity(0.65),
-                                            )
-                                            // Centered RocaBuzon icon with gentle micro-float
+                                            // Centered transparent mailbox cutout (completely still)
                                             .child(
                                                 div()
                                                     .absolute()
                                                     .left(px(center - logo_size * 0.5))
-                                                    .top(px(center - logo_size * 0.5 + bob))
+                                                    .top(px(center - logo_size * 0.5))
                                                     .child(
                                                         img(Arc::clone(&self.logo_image))
                                                             .w(px(logo_size))
-                                                            .h(px(logo_size))
-                                                            .rounded_2xl(),
+                                                            .h(px(logo_size)),
                                                     ),
                                             ),
                                     )
