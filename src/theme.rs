@@ -25,22 +25,23 @@ pub struct ThemePalette {
 }
 
 pub const THEME_IDS: &[(&str, &str, u32)] = &[
-    ("verde_roca", "Verde Roca", 0x10b981),
+    ("esmeralda", "Esmeralda", 0x10b981),
     ("ambar", "Ámbar", 0xf59e0b),
-    ("rocarust", "RocaRust", 0x10d694),
+    ("turquesa", "Turquesa", 0x10d694),
 ];
 
 pub fn theme_palette(id: &str) -> ThemePalette {
     match id {
+        "esmeralda" | "verde_roca" => VERDE_ROCA,
         "ambar" => AMBAR,
-        "rocarust" => ROCARUST,
-        _ => VERDE_ROCA,
+        "turquesa" | "rocarust" => ROCARUST,
+        _ => ROCARUST,
     }
 }
 
 pub const VERDE_ROCA: ThemePalette = ThemePalette {
-    id: "verde_roca",
-    label: "Verde Roca",
+    id: "esmeralda",
+    label: "Esmeralda",
     bg_main: 0x111315,
     bg_sidebar: 0x15181b,
     bg_card: 0x1c2025,
@@ -90,8 +91,8 @@ pub const AMBAR: ThemePalette = ThemePalette {
 
 // Oficial "Estilo RocaRust" (Deep Ocean-Teal & Cyan-Emerald)
 pub const ROCARUST: ThemePalette = ThemePalette {
-    id: "rocarust",
-    label: "RocaRust",
+    id: "turquesa",
+    label: "Turquesa",
     bg_main: 0x081622,
     bg_sidebar: 0x062428,
     bg_card: 0x0d2332,

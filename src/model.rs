@@ -147,7 +147,7 @@ pub struct AppConfig {
 }
 
 fn default_theme() -> String {
-    "verde_roca".to_string()
+    "turquesa".to_string()
 }
 
 fn default_history_retention_hours() -> u64 {
