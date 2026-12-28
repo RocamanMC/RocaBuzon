@@ -4,7 +4,7 @@ use crate::model::{
     is_tailscale_ip, now_unix,
 };
 use crate::state::{CoreInner, detect_local_ip, detect_tailscale_ip};
-use crate::store::unique_download_path;
+use crate::store::{safe_relative_download_path, unique_download_path};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -825,10 +825,18 @@ async fn sync_with_peer(
 
         let mut saved_path: Option<PathBuf> = None;
         if header.kind == ItemKind::File {
-            let file_name = header.file_name.as_deref().unwrap_or("archivo");
-            let dest = unique_download_path(&cfg.download_dir, file_name);
+            let dest = if let Some(rel) = header.relative_path.as_deref().filter(|s| !s.trim().is_empty()) {
+                safe_relative_download_path(&cfg.download_dir, rel)
+            } else {
+                let file_name = header.file_name.as_deref().unwrap_or("archivo");
+                unique_download_path(&cfg.download_dir, file_name)
+            };
             let tmp = dest.with_extension("rbpart");
-            let _ = tokio::fs::create_dir_all(&cfg.download_dir).await;
+            if let Some(parent) = dest.parent() {
+                let _ = tokio::fs::create_dir_all(parent).await;
+            } else {
+                let _ = tokio::fs::create_dir_all(&cfg.download_dir).await;
+            }
             let mut file = tokio::fs::File::create(&tmp).await?;
             let e2ee_key = cfg.e2ee_key();
             let mut offset: u64 = 0;
@@ -889,6 +897,7 @@ async fn sync_with_peer(
                     message_text: header.message_text.clone(),
                     file_path: saved_path,
                     file_name: header.file_name.clone(),
+                    relative_path: header.relative_path.clone(),
                     size_bytes: header.size_bytes,
                     sha256: header.sha256.clone(),
                     peer_id: Some(header.sender_device_id.clone()),
@@ -1007,6 +1016,7 @@ fn item_to_offer(item: &QueueItem, cfg: &AppConfig) -> PendingOffer {
         title: item.title.clone(),
         message_text: item.message_text.clone(),
         file_name: item.file_name.clone(),
+        relative_path: item.relative_path.clone(),
         size_bytes: item.size_bytes,
         sha256: item.sha256.clone(),
         sender_device_id: cfg.device_id.clone(),
@@ -1109,6 +1119,7 @@ mod tests {
             message_text: Some("hola".into()),
             file_path: None,
             file_name: None,
+            relative_path: None,
             size_bytes: 4,
             sha256: None,
             peer_id: peer_id.map(str::to_string),

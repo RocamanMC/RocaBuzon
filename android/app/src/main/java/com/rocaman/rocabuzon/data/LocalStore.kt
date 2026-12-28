@@ -304,17 +304,38 @@ class LocalStore(private val context: Context) {
         }
     }
 
-    fun saveReceivedToDownloads(tempFile: File, originalName: String): File {
-        val clean = sanitizeFilename(originalName)
-        val localCopy = uniqueFile(receivedDir, clean)
+    fun saveReceivedToDownloads(tempFile: File, originalName: String, relativePath: String? = null): File {
+        val segments = relativePath
+            ?.replace('\\', '/')
+            ?.split('/')
+            ?.map { it.trim().trim('.') }
+            ?.filter { it.isNotEmpty() && it != "." && it != ".." && !it.contains(':') }
+            ?.map { sanitizeFilename(it) }
+            .orEmpty()
+
+        val targetDir: File
+        val cleanName: String
+        val mediaRelPath: String
+        if (segments.size >= 2) {
+            val subDirs = segments.dropLast(1).joinToString("/")
+            targetDir = File(receivedDir, subDirs).apply { mkdirs() }
+            cleanName = segments.last()
+            mediaRelPath = "${Environment.DIRECTORY_DOWNLOADS}/RocaBuzon/$subDirs"
+        } else {
+            targetDir = receivedDir
+            cleanName = segments.firstOrNull() ?: sanitizeFilename(originalName)
+            mediaRelPath = "${Environment.DIRECTORY_DOWNLOADS}/RocaBuzon"
+        }
+
+        val localCopy = uniqueFile(targetDir, cleanName)
         tempFile.copyTo(localCopy, overwrite = true)
 
-        // Also mirror into public Downloads/RocaBuzon so the user sees it in the Files app
+        // Also mirror into public Downloads/RocaBuzon[/sub] so the user sees it in the Files app
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, localCopy.name)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/RocaBuzon")
+                    put(MediaStore.Downloads.RELATIVE_PATH, mediaRelPath)
                 }
                 val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 if (uri != null) {

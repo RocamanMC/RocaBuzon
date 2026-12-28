@@ -88,16 +88,35 @@ impl SharedCore {
     }
 
     pub fn enqueue_file(&self, path: PathBuf, target_contact_id: Option<String>) -> Result<QueueItem> {
-        self.enqueue_file_for_target(path, target_contact_id, None)
+        self.enqueue_file_for_target(path, None, target_contact_id, None)
+    }
+
+    pub fn enqueue_file_with_rel(
+        &self,
+        path: PathBuf,
+        relative_path: Option<String>,
+        target_contact_id: Option<String>,
+    ) -> Result<QueueItem> {
+        self.enqueue_file_for_target(path, relative_path, target_contact_id, None)
     }
 
     pub fn enqueue_file_to_group(&self, path: PathBuf, group_id: String) -> Result<QueueItem> {
-        self.enqueue_file_for_target(path, None, Some(group_id))
+        self.enqueue_file_for_target(path, None, None, Some(group_id))
+    }
+
+    pub fn enqueue_file_with_rel_to_group(
+        &self,
+        path: PathBuf,
+        relative_path: Option<String>,
+        group_id: String,
+    ) -> Result<QueueItem> {
+        self.enqueue_file_for_target(path, relative_path, None, Some(group_id))
     }
 
     fn enqueue_file_for_target(
         &self,
         path: PathBuf,
+        relative_path: Option<String>,
         target_contact_id: Option<String>,
         group_id: Option<String>,
     ) -> Result<QueueItem> {
@@ -126,6 +145,7 @@ impl SharedCore {
             message_text: None,
             file_path: Some(path),
             file_name: Some(file_name),
+            relative_path,
             size_bytes,
             sha256: Some(hash),
             peer_id,
@@ -193,6 +213,7 @@ impl SharedCore {
             message_text: Some(trimmed),
             file_path: None,
             file_name: None,
+            relative_path: None,
             size_bytes,
             sha256: Some(hash),
             peer_id,

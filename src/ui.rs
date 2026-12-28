@@ -59,6 +59,10 @@ enum MainViewMode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PendingPayload {
     Files(Vec<PathBuf>),
+    FolderFiles {
+        folder_name: String,
+        files: Vec<(PathBuf, String)>,
+    },
     Text(String),
 }
 
@@ -136,6 +140,10 @@ pub struct RocaBuzonApp {
     preview_image: Option<Arc<Image>>,
     staged_thumb_cache: Option<(PathBuf, Arc<Image>)>,
     card_thumbs: std::collections::HashMap<PathBuf, Arc<Image>>,
+
+    // Lightweight UI animation & caret state
+    cursor_blink_on: bool,
+    empty_anim_phase: f32,
 }
 
 impl Focusable for RocaBuzonApp {
@@ -158,21 +166,41 @@ impl RocaBuzonApp {
         let core_poll = Arc::clone(&core);
         let mut rx = event_rx;
         cx.spawn(async move |this, cx| {
+            let mut ticks: u64 = 0;
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(250))
+                    .timer(Duration::from_millis(90))
                     .await;
+                ticks = ticks.wrapping_add(1);
                 let mut dirty = false;
                 while let Ok(_evt) = rx.try_recv() {
                     dirty = true;
                 }
-                if dirty {
-                    let snap = core_poll.snapshot();
-                    let _ = this.update(cx, |view, cx| {
+                let snap_opt = if dirty {
+                    Some(core_poll.snapshot())
+                } else {
+                    None
+                };
+                let blink_tick = ticks % 6 == 0; // ~540ms
+                let _ = this.update(cx, |view, cx| {
+                    let mut need_notify = false;
+                    if let Some(snap) = snap_opt {
                         view.snapshot = snap;
+                        need_notify = true;
+                    }
+                    if view.active_field.is_some() && blink_tick {
+                        view.cursor_blink_on = !view.cursor_blink_on;
+                        need_notify = true;
+                    }
+                    if view.main_mode == MainViewMode::Inbox && view.snapshot.items.is_empty() {
+                        view.empty_anim_phase =
+                            (view.empty_anim_phase + 0.14) % std::f32::consts::TAU;
+                        need_notify = true;
+                    }
+                    if need_notify {
                         cx.notify();
-                    });
-                }
+                    }
+                });
             }
         })
         .detach();
@@ -225,6 +253,8 @@ impl RocaBuzonApp {
             preview_image: None,
             staged_thumb_cache: None,
             card_thumbs: std::collections::HashMap::new(),
+            cursor_blink_on: true,
+            empty_anim_phase: 0.0,
         }
     }
 
@@ -504,6 +534,26 @@ impl RocaBuzonApp {
                         .set_event(format!("{count} archivo(s) añadidos a la cola de salida"));
                 }
             }
+            PendingPayload::FolderFiles { folder_name, files } => {
+                let mut count = 0usize;
+                for (path, rel_path) in files {
+                    let res = if let Some(gid) = &group_id {
+                        self.core
+                            .enqueue_file_with_rel_to_group(path, Some(rel_path), gid.clone())
+                    } else {
+                        self.core
+                            .enqueue_file_with_rel(path, target_id.clone(), Some(rel_path))
+                    };
+                    if res.is_ok() {
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    self.core.set_event(format!(
+                        "Carpeta \"{folder_name}\" en cola ({count} archivos sueltos, sin ZIP)"
+                    ));
+                }
+            }
             PendingPayload::Text(text) => {
                 if let Some(gid) = group_id {
                     let _ = self.core.enqueue_message_to_group(text, gid);
@@ -548,62 +598,43 @@ impl RocaBuzonApp {
                 .await;
             let Some(folder_path) = folder else { return };
 
-            core.set_event("Comprimiendo carpeta...");
+            core.set_event("Leyendo archivos de la carpeta...");
             let snap_busy = core.snapshot();
             let _ = this.update(cx, |view, cx| {
                 view.snapshot = snap_busy;
                 cx.notify();
             });
 
-            let zipped = cx
+            let collected = cx
                 .background_executor()
                 .spawn(async move {
-                    let name = folder_path
+                    let folder_name = folder_path
                         .file_name()
                         .and_then(|s| s.to_str())
-                        .unwrap_or("carpeta");
-                    let safe_name = name.replace('\'', "_");
-                    let dest = std::env::temp_dir().join(format!("{safe_name}.zip"));
-                    let src_str = folder_path.to_string_lossy().replace('\'', "''");
-                    let dest_str = dest.to_string_lossy().replace('\'', "''");
-                    let mut cmd = std::process::Command::new("powershell");
-                    cmd.args([
-                        "-NoProfile",
-                        "-Command",
-                        &format!(
-                            "Compress-Archive -Path '{src_str}\\*' -DestinationPath '{dest_str}' -Force"
-                        ),
-                    ]);
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::CommandExt;
-                        cmd.creation_flags(0x0800_0000);
-                    }
-                    match cmd.status() {
-                        Ok(st) if st.success() && dest.exists() => Ok(dest),
-                        _ => Err("No se pudo comprimir la carpeta".to_string()),
-                    }
+                        .unwrap_or("carpeta")
+                        .to_string();
+                    let files = collect_folder_files(&folder_path);
+                    (folder_name, files)
                 })
                 .await;
 
-            match zipped {
-                Ok(zip_path) => {
-                    let _ = this.update(cx, |view, cx| {
-                        view.pending_payload = Some(PendingPayload::Files(vec![zip_path]));
-                        view.modal = ModalKind::RecipientPicker;
-                        view.active_field = None;
-                        cx.notify();
-                    });
-                }
-                Err(err) => {
-                    core.set_event(err);
-                    let snap = core.snapshot();
-                    let _ = this.update(cx, |view, cx| {
-                        view.snapshot = snap;
-                        cx.notify();
-                    });
-                }
+            let (folder_name, files) = collected;
+            if files.is_empty() {
+                core.set_event("La carpeta seleccionada está vacía");
+                let snap = core.snapshot();
+                let _ = this.update(cx, |view, cx| {
+                    view.snapshot = snap;
+                    cx.notify();
+                });
+                return;
             }
+
+            let _ = this.update(cx, |view, cx| {
+                view.pending_payload = Some(PendingPayload::FolderFiles { folder_name, files });
+                view.modal = ModalKind::RecipientPicker;
+                view.active_field = None;
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -661,52 +692,46 @@ impl RocaBuzonApp {
             return;
         }
 
-        // If any dropped item is a folder, zip it in the background and then open the recipient picker.
+        // Send dropped folders as individual files preserving relative paths (no ZIP).
         let core = Arc::clone(&self.core);
-        core.set_event("Preparando carpeta(s) arrastrada(s)...");
+        core.set_event("Leyendo archivos de la(s) carpeta(s) arrastrada(s)...");
         self.refresh(cx);
         cx.spawn(async move |this, cx| {
-            let resolved = cx
+            let (label, collected) = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut out = Vec::new();
+                    let mut out: Vec<(PathBuf, String)> = Vec::new();
+                    let mut folder_label = "Carpetas".to_string();
+                    let dir_count = paths.iter().filter(|p| p.is_dir()).count();
                     for path in paths {
                         if path.is_dir() {
+                            if dir_count == 1 {
+                                folder_label = path
+                                    .file_name()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("carpeta")
+                                    .to_string();
+                            }
+                            out.extend(collect_folder_files(&path));
+                        } else if path.is_file() {
                             let name = path
                                 .file_name()
                                 .and_then(|s| s.to_str())
-                                .unwrap_or("carpeta");
-                            let safe_name = name.replace('\'', "_");
-                            let dest = std::env::temp_dir().join(format!("{safe_name}.zip"));
-                            let src_str = path.to_string_lossy().replace('\'', "''");
-                            let dest_str = dest.to_string_lossy().replace('\'', "''");
-                            let mut cmd = std::process::Command::new("powershell");
-                            cmd.args([
-                                "-NoProfile",
-                                "-Command",
-                                &format!(
-                                    "Compress-Archive -Path '{src_str}\\*' -DestinationPath '{dest_str}' -Force"
-                                ),
-                            ]);
-                            #[cfg(windows)]
-                            {
-                                use std::os::windows::process::CommandExt;
-                                cmd.creation_flags(0x0800_0000);
-                            }
-                            if cmd.status().is_ok_and(|st| st.success()) && dest.exists() {
-                                out.push(dest);
-                            }
-                        } else if path.is_file() {
-                            out.push(path);
+                                .unwrap_or("archivo")
+                                .to_string();
+                            out.push((path, name));
                         }
                     }
-                    out
+                    (folder_label, out)
                 })
                 .await;
 
-            if !resolved.is_empty() {
+            if !collected.is_empty() {
                 let _ = this.update(cx, |view, cx| {
-                    view.pending_payload = Some(PendingPayload::Files(resolved));
+                    view.pending_payload = Some(PendingPayload::FolderFiles {
+                        folder_name: label,
+                        files: collected,
+                    });
                     view.modal = ModalKind::RecipientPicker;
                     view.active_field = None;
                     cx.notify();
@@ -1009,62 +1034,38 @@ impl RocaBuzonApp {
                     .pb_3()
                     .flex()
                     .items_center()
-                    .justify_between()
+                    .gap_2p5()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2p5()
-                            .child(
-                                img(Arc::clone(&self.logo_image))
-                                    .w(px(34.0))
-                                    .h(px(34.0))
-                                    .rounded_lg(),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_color(rgb(TEXT_PRIMARY))
-                                            .child("RocaBuzon"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(rgb(ACCENT_EMERALD))
-                                            .child(match (
-                                                self.snapshot.tailscale_ip.is_some(),
-                                                self.snapshot.config.has_security(),
-                                            ) {
-                                                (true, true) => "● Wi-Fi + VPN · 🔒 Protegido",
-                                                (true, false) => "● P2P Wi-Fi + VPN",
-                                                (false, true) => "● Red local · 🔒 Protegido",
-                                                (false, false) => "● P2P red local",
-                                            }),
-                                    ),
-                            ),
+                        img(Arc::clone(&self.logo_image))
+                            .w(px(34.0))
+                            .h(px(34.0))
+                            .rounded_lg(),
                     )
                     .child(
                         div()
-                            .id("btn-settings")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(rgb(BG_CARD))
-                            .border_1()
-                            .border_color(rgb(BORDER))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)).text_color(rgb(TEXT_PRIMARY)))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_settings_modal(window, cx);
-                            }))
-                            .child("Ajustes"),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child("RocaBuzon"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(ACCENT_EMERALD))
+                                    .child(match (
+                                        self.snapshot.tailscale_ip.is_some(),
+                                        self.snapshot.config.has_security(),
+                                    ) {
+                                        (true, true) => "● Wi-Fi + VPN · Protegido",
+                                        (true, false) => "● P2P Wi-Fi + VPN",
+                                        (false, true) => "● Red local · Protegido",
+                                        (false, false) => "● P2P red local",
+                                    }),
+                            ),
                     ),
             )
             // My device card
@@ -1607,7 +1608,14 @@ impl RocaBuzonApp {
             .count();
 
         let search_focused = self.active_field == Some(ActiveField::Search);
-        let search_display = if self.search_query.is_empty() {
+        let search_display = if search_focused {
+            let caret = if self.cursor_blink_on { "|" } else { " " };
+            if self.search_query.is_empty() {
+                format!("{caret}Filtrar por nombre, mensaje, IP...")
+            } else {
+                format!("{}{caret}", self.search_query)
+            }
+        } else if self.search_query.is_empty() {
             "Filtrar por nombre, mensaje, IP...".to_string()
         } else {
             self.search_query.clone()
@@ -1700,64 +1708,93 @@ impl RocaBuzonApp {
                                     .flex_shrink_0()
                                     .flex()
                                     .items_center()
-                                    .p_0p5()
-                                    .rounded_md()
-                                    .bg(rgb(BG_INPUT))
-                                    .border_1()
-                                    .border_color(rgb(BORDER))
+                                    .gap_2()
                                     .child(
                                         div()
-                                            .id("mode-inbox")
-                                            .px_3()
-                                            .py_1()
-                                            .rounded_sm()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .whitespace_nowrap()
-                                            .cursor_pointer()
-                                            .bg(rgb(if self.main_mode == MainViewMode::Inbox {
-                                                0x1e3a5f
-                                            } else {
-                                                BG_INPUT
-                                            }))
-                                            .text_color(rgb(if self.main_mode == MainViewMode::Inbox {
-                                                TEXT_PRIMARY
-                                            } else {
-                                                TEXT_MUTED
-                                            }))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.main_mode = MainViewMode::Inbox;
-                                                cx.notify();
-                                            }))
-                                            .child("Buzón"),
+                                            .flex()
+                                            .items_center()
+                                            .p_0p5()
+                                            .rounded_md()
+                                            .bg(rgb(BG_INPUT))
+                                            .border_1()
+                                            .border_color(rgb(BORDER))
+                                            .child(
+                                                div()
+                                                    .id("mode-inbox")
+                                                    .px_3()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .whitespace_nowrap()
+                                                    .cursor_pointer()
+                                                    .bg(rgb(if self.main_mode == MainViewMode::Inbox {
+                                                        0x1e3a5f
+                                                    } else {
+                                                        BG_INPUT
+                                                    }))
+                                                    .text_color(rgb(if self.main_mode == MainViewMode::Inbox {
+                                                        TEXT_PRIMARY
+                                                    } else {
+                                                        TEXT_MUTED
+                                                    }))
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.main_mode = MainViewMode::Inbox;
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Buzón"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("mode-chat")
+                                                    .px_3()
+                                                    .py_1()
+                                                    .rounded_sm()
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .whitespace_nowrap()
+                                                    .cursor_pointer()
+                                                    .bg(rgb(if self.main_mode == MainViewMode::Chat {
+                                                        0x1e3a5f
+                                                    } else {
+                                                        BG_INPUT
+                                                    }))
+                                                    .text_color(rgb(if self.main_mode == MainViewMode::Chat {
+                                                        TEXT_PRIMARY
+                                                    } else {
+                                                        TEXT_MUTED
+                                                    }))
+                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                        this.main_mode = MainViewMode::Chat;
+                                                        this.active_field = Some(ActiveField::ChatInput);
+                                                        this.cursor_blink_on = true;
+                                                        this.focus_handle.focus(window, cx);
+                                                        cx.notify();
+                                                    }))
+                                                    .child("Chat"),
+                                            ),
                                     )
                                     .child(
                                         div()
-                                            .id("mode-chat")
-                                            .px_3()
-                                            .py_1()
-                                            .rounded_sm()
-                                            .text_xs()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .whitespace_nowrap()
+                                            .id("btn-settings")
+                                            .w(px(32.0))
+                                            .h(px(32.0))
+                                            .rounded_md()
+                                            .bg(rgb(BG_CARD))
+                                            .border_1()
+                                            .border_color(rgb(BORDER))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
                                             .cursor_pointer()
-                                            .bg(rgb(if self.main_mode == MainViewMode::Chat {
-                                                0x1e3a5f
-                                            } else {
-                                                BG_INPUT
-                                            }))
-                                            .text_color(rgb(if self.main_mode == MainViewMode::Chat {
-                                                TEXT_PRIMARY
-                                            } else {
-                                                TEXT_MUTED
-                                            }))
+                                            .hover(|s| {
+                                                s.bg(rgb(BG_CARD_HOVER))
+                                                    .border_color(rgb(ACCENT_BLUE))
+                                            })
                                             .on_click(cx.listener(|this, _, window, cx| {
-                                                this.main_mode = MainViewMode::Chat;
-                                                this.active_field = Some(ActiveField::ChatInput);
-                                                this.focus_handle.focus(window, cx);
-                                                cx.notify();
+                                                this.open_settings_modal(window, cx);
                                             }))
-                                            .child("Chat"),
+                                            .child(icon_svg("settings", 16.0, TEXT_SECONDARY)),
                                     ),
                             ),
                     )
@@ -2028,10 +2065,17 @@ impl RocaBuzonApp {
                         .flex_col()
                         .gap_2p5()
                         .when(!has_items, |this| {
+                            let phase = self.empty_anim_phase;
+                            let bob = (phase.sin() * 6.0) as f32;
+                            let pulse = 0.5 + 0.5 * (phase * 1.4).cos();
+                            let halo_size = 92.0 + pulse * 14.0;
+                            let orb_x = phase.cos() * 44.0;
+                            let orb_y = phase.sin() * 44.0;
+                            let logo_size = 64.0 + pulse * 3.0;
                             this.child(
                                 div()
-                                    .mt_12()
-                                    .p_8()
+                                    .mt_10()
+                                    .p_10()
                                     .rounded_xl()
                                     .bg(rgb(BG_CARD))
                                     .border_1()
@@ -2039,14 +2083,58 @@ impl RocaBuzonApp {
                                     .flex()
                                     .flex_col()
                                     .items_center()
-                                    .gap_2()
-                                    .child(div().text_2xl().child("📭"))
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .relative()
+                                            .w(px(120.0))
+                                            .h(px(120.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            // Outer soft pulsing ring
+                                            .child(
+                                                div()
+                                                    .w(px(halo_size))
+                                                    .h(px(halo_size))
+                                                    .rounded_full()
+                                                    .border_1()
+                                                    .border_color(rgb(0x254d7a))
+                                                    .bg(rgb(0x101c2d))
+                                                    .opacity(0.45 + pulse * 0.35),
+                                            )
+                                            // Orbiting pebble dot
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left(px(55.0 + orb_x))
+                                                    .top(px(55.0 + orb_y))
+                                                    .w(px(9.0))
+                                                    .h(px(9.0))
+                                                    .rounded_full()
+                                                    .bg(rgb(ACCENT_BLUE))
+                                                    .opacity(0.7 + pulse * 0.3),
+                                            )
+                                            // Floating RocaBuzon rock logo
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .top(px(28.0 + bob))
+                                                    .left(px((120.0 - logo_size) * 0.5))
+                                                    .child(
+                                                        img(Arc::clone(&self.logo_image))
+                                                            .w(px(logo_size))
+                                                            .h(px(logo_size))
+                                                            .rounded_2xl(),
+                                                    ),
+                                            ),
+                                    )
                                     .child(
                                         div()
                                             .text_base()
                                             .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
-                                            .child("No hay elementos para mostrar"),
+                                            .child("Buzón listo — esperando archivos"),
                                     )
                                     .child(
                                         div()
@@ -2303,10 +2391,15 @@ impl RocaBuzonApp {
         } else {
             "Escribe un mensaje para enviar...".to_string()
         };
-        let draft_display = if self.chat_draft.is_empty() {
+        let draft_display = if focused {
+            let caret = if self.cursor_blink_on { "|" } else { " " };
+            if self.chat_draft.is_empty() {
+                format!("{caret}{placeholder}")
+            } else {
+                format!("{}{caret}", self.chat_draft)
+            }
+        } else if self.chat_draft.is_empty() {
             placeholder
-        } else if focused {
-            format!("{}|", self.chat_draft)
         } else {
             self.chat_draft.clone()
         };
@@ -2721,16 +2814,18 @@ impl RocaBuzonApp {
                         ))
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .flex()
                                 .gap_2()
-                                .child(div().flex_1().child(self.form_input(
+                                .child(div().flex_1().min_w_0().child(self.form_input(
                                     "IP Wi-Fi / LAN (opcional si usas VPN)",
                                     &self.form_ip,
                                     "192.168.1.42",
                                     ActiveField::ContactIp,
                                     cx,
                                 )))
-                                .child(div().w(px(110.0)).child(self.form_input(
+                                .child(div().w(px(110.0)).flex_shrink_0().child(self.form_input(
                                     "Puerto",
                                     &self.form_port,
                                     "42778",
@@ -2780,6 +2875,7 @@ impl RocaBuzonApp {
                                         .child("Guardar"),
                                 ),
                         ),
+                    cx,
                 )
                 .into_any_element()
             }
@@ -2830,6 +2926,7 @@ impl RocaBuzonApp {
                                         .child("Siguiente"),
                                 ),
                         ),
+                    cx,
                 )
                 .into_any_element()
             }
@@ -2938,6 +3035,73 @@ impl RocaBuzonApp {
                                             .text_xs()
                                             .text_color(rgb(TEXT_MUTED))
                                             .child(format!("{ext_badge} · {size_str}")),
+                                    ),
+                            )
+                            .into_any_element()
+                    }
+                    Some(PendingPayload::FolderFiles { folder_name, files }) => {
+                        let total_bytes: u64 = files
+                            .iter()
+                            .filter_map(|(p, _)| std::fs::metadata(p).ok().map(|m| m.len()))
+                            .sum();
+                        let preview_names: Vec<String> = files
+                            .iter()
+                            .take(3)
+                            .map(|(_, rel)| rel.clone())
+                            .collect();
+                        let mut preview_str = preview_names.join(", ");
+                        if files.len() > 3 {
+                            preview_str.push_str(&format!(" +{} más", files.len() - 3));
+                        }
+                        div()
+                            .w_full()
+                            .p_2p5()
+                            .rounded_lg()
+                            .bg(rgb(BG_INPUT))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .w(px(46.0))
+                                    .h(px(46.0))
+                                    .rounded_md()
+                                    .bg(rgb(0x2a2415))
+                                    .border_1()
+                                    .border_color(rgb(0x4a3d1c))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon_svg("folder", 22.0, ACCENT_AMBER)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_0p5()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .child(format!(
+                                                "{folder_name} · {} archivos (sin ZIP)",
+                                                files.len()
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_MUTED))
+                                            .child(format!(
+                                                "{} · {preview_str}",
+                                                format_bytes(total_bytes)
+                                            )),
                                     ),
                             )
                             .into_any_element()
@@ -3275,6 +3439,7 @@ impl RocaBuzonApp {
                                 .justify_end()
                                 .child(self.btn_secondary("Cancelar", cx)),
                         ),
+                    cx,
                 )
                 .into_any_element()
             }
@@ -3361,16 +3526,18 @@ impl RocaBuzonApp {
                         ))
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .flex()
                                 .gap_2()
-                                .child(div().flex_1().child(self.form_input(
+                                .child(div().flex_1().min_w_0().child(self.form_input(
                                     "Puerto TCP",
                                     &self.cfg_tcp_port,
                                     "42778",
                                     ActiveField::SettingsTcpPort,
                                     cx,
                                 )))
-                                .child(div().flex_1().child(self.form_input(
+                                .child(div().flex_1().min_w_0().child(self.form_input(
                                     "Puerto UDP",
                                     &self.cfg_udp_port,
                                     "42777",
@@ -3605,6 +3772,7 @@ impl RocaBuzonApp {
                                         .child("Guardar"),
                                 ),
                         ),
+                    cx,
                 )
                 .into_any_element(),
             ModalKind::GroupForm { editing_id } => {
@@ -3715,6 +3883,7 @@ impl RocaBuzonApp {
                                         .child("Guardar grupo"),
                                 ),
                         ),
+                    cx,
                 )
                 .into_any_element()
             }
@@ -3777,6 +3946,7 @@ impl RocaBuzonApp {
                                         .child("Cerrar igual"),
                                 ),
                         ),
+                    cx,
                 )
                 .into_any_element()
             }
@@ -3928,7 +4098,12 @@ impl RocaBuzonApp {
         }
     }
 
-    fn modal_shell(&self, title: &str, content: impl IntoElement) -> impl IntoElement {
+    fn modal_shell(
+        &self,
+        title: &str,
+        content: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .absolute()
             .top_0()
@@ -3939,10 +4114,13 @@ impl RocaBuzonApp {
             .flex()
             .items_center()
             .justify_center()
+            .p_5()
             .child(
                 div()
-                    .w(px(500.0))
-                    .max_h(px(640.0))
+                    .w(px(520.0))
+                    .max_w_full()
+                    .max_h(px(620.0))
+                    .overflow_hidden()
                     .p_5()
                     .rounded_xl()
                     .bg(rgb(BG_MODAL))
@@ -3953,17 +4131,54 @@ impl RocaBuzonApp {
                     .gap_4()
                     .child(
                         div()
-                            .text_base()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .child(title.to_string()),
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .child(title.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-modal-close-x")
+                                    .w(px(28.0))
+                                    .h(px(28.0))
+                                    .rounded_md()
+                                    .bg(rgb(BG_CARD))
+                                    .border_1()
+                                    .border_color(rgb(BORDER))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .flex_shrink_0()
+                                    .cursor_pointer()
+                                    .hover(|s| {
+                                        s.bg(rgb(0x451a25))
+                                            .border_color(rgb(ACCENT_ROSE))
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.modal = ModalKind::None;
+                                        this.active_field = None;
+                                        this.preview_image = None;
+                                        cx.notify();
+                                    }))
+                                    .child(icon_svg("close", 14.0, TEXT_SECONDARY)),
+                            ),
                     )
                     .child(
                         div()
                             .id("modal-body-scroll")
                             .flex_1()
                             .min_h_0()
+                            .min_w_0()
+                            .w_full()
                             .overflow_y_scroll()
+                            .pr_1()
                             .child(content),
                     ),
             )
@@ -3978,15 +4193,22 @@ impl RocaBuzonApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let focused = self.active_field == Some(field);
-        let display = if value.is_empty() {
+        let is_empty = value.is_empty();
+        let caret = if self.cursor_blink_on { "|" } else { " " };
+        let display = if focused {
+            if is_empty {
+                format!("{caret}{placeholder}")
+            } else {
+                format!("{value}{caret}")
+            }
+        } else if is_empty {
             placeholder.to_string()
-        } else if focused {
-            format!("{value}|")
         } else {
             value.to_string()
         };
-        let is_empty = value.is_empty();
         div()
+            .w_full()
+            .min_w_0()
             .flex()
             .flex_col()
             .gap_1()
@@ -3999,6 +4221,8 @@ impl RocaBuzonApp {
             .child(
                 div()
                     .id(SharedString::from(format!("input-{label}")))
+                    .w_full()
+                    .min_w_0()
                     .px_3()
                     .py_2()
                     .rounded_md()
@@ -4006,10 +4230,19 @@ impl RocaBuzonApp {
                     .border_1()
                     .border_color(rgb(if focused { BORDER_FOCUS } else { BORDER }))
                     .text_sm()
-                    .text_color(rgb(if is_empty { TEXT_MUTED } else { TEXT_PRIMARY }))
+                    .text_color(rgb(if is_empty {
+                        if focused {
+                            TEXT_SECONDARY
+                        } else {
+                            TEXT_MUTED
+                        }
+                    } else {
+                        TEXT_PRIMARY
+                    }))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.active_field = Some(field);
+                        this.cursor_blink_on = true;
                         this.focus_handle.focus(window, cx);
                         cx.notify();
                     }))
@@ -4167,6 +4400,40 @@ fn device_badge_code(icon_key: &str) -> &'static str {
     }
 }
 
+fn collect_folder_files(root: &std::path::Path) -> Vec<(PathBuf, String)> {
+    let root_name = root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("carpeta")
+        .to_string();
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.is_file() {
+                if let Ok(rel) = path.strip_prefix(root) {
+                    let rel_str = rel
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    if !rel_str.is_empty() {
+                        out.push((path, format!("{root_name}/{rel_str}")));
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+
 fn open_in_file_manager(path: &PathBuf) {
     #[cfg(target_os = "windows")]
     {
@@ -4265,5 +4532,20 @@ mod tests {
         assert!(is_image_path(Path::new("anim.gif")));
         assert!(!is_image_path(Path::new("archivo.zip")));
         assert!(!is_image_path(Path::new("nota.txt")));
+    }
+
+    #[test]
+    fn collects_folder_files_preserving_relative_paths() {
+        let base = std::env::temp_dir().join("rocabuzon_test_folder_walk");
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("MiCarpeta");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("a.txt"), b"1").unwrap();
+        std::fs::write(root.join("sub").join("b.txt"), b"2").unwrap();
+
+        let files = collect_folder_files(&root);
+        let rels: Vec<String> = files.into_iter().map(|(_, r)| r).collect();
+        assert_eq!(rels, vec!["MiCarpeta/a.txt", "MiCarpeta/sub/b.txt"]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

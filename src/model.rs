@@ -399,6 +399,8 @@ pub struct QueueItem {
     pub message_text: Option<String>,
     pub file_path: Option<PathBuf>,
     pub file_name: Option<String>,
+    #[serde(default)]
+    pub relative_path: Option<String>,
     pub size_bytes: u64,
     pub sha256: Option<String>,
     /// ID del contacto local o device_id destino/origen (None = cualquiera que abra / broadcast o grupo)
@@ -571,6 +573,8 @@ pub struct PendingOffer {
     pub title: String,
     pub message_text: Option<String>,
     pub file_name: Option<String>,
+    #[serde(default)]
+    pub relative_path: Option<String>,
     pub size_bytes: u64,
     pub sha256: Option<String>,
     pub sender_device_id: String,

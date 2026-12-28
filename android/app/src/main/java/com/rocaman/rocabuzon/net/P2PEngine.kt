@@ -874,6 +874,7 @@ class P2PEngine(context: Context) {
                 val sizeBytes = header.optLong("size_bytes", 0L)
                 val expectedSha = header.optString("sha256").takeIf { it.isNotBlank() && it != "null" }
                 val fileName = header.optString("file_name").takeIf { it.isNotBlank() && it != "null" }
+                val relativePath = header.optString("relative_path").takeIf { it.isNotBlank() && it != "null" }
                 val messageText = header.optString("message_text").takeIf { it.isNotBlank() && it != "null" }
                 val senderId = header.optString("sender_device_id")
                 val senderName = header.optString("sender_name", "Equipo")
@@ -909,7 +910,7 @@ class P2PEngine(context: Context) {
                         tmp.delete()
                         continue
                     }
-                    savedPath = store.saveReceivedToDownloads(tmp, fileName ?: title).absolutePath
+                    savedPath = store.saveReceivedToDownloads(tmp, fileName ?: title, relativePath).absolutePath
                 }
 
                 val receivedItem = synchronized(lock) {

@@ -160,6 +160,31 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+pub fn safe_relative_download_path(base_dir: &Path, relative_path: &str) -> PathBuf {
+    let mut target = base_dir.to_path_buf();
+    let mut added = 0usize;
+    for part in relative_path.split(['/', '\\']) {
+        let p = part.trim();
+        if p.is_empty() || p == "." || p == ".." || p.contains(':') {
+            continue;
+        }
+        target.push(sanitize_filename(p));
+        added += 1;
+    }
+    if added == 0 {
+        unique_download_path(base_dir, "archivo")
+    } else if target.exists() {
+        let parent = target.parent().unwrap_or(base_dir);
+        let name = target
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("archivo");
+        unique_download_path(parent, name)
+    } else {
+        target
+    }
+}
+
 pub fn unique_download_path(dir: &Path, file_name: &str) -> PathBuf {
     let sanitized = sanitize_filename(file_name);
     let candidate = dir.join(&sanitized);
