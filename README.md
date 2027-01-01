@@ -12,8 +12,12 @@
       <img src="https://img.shields.io/badge/Descargar_Windows-.exe-3B82F6?style=for-the-badge&logo=windows&logoColor=white" alt="Descargar para Windows (.exe)" />
     </a>
     &nbsp;
-    <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/RocaBuzon-linux-x86_64">
-      <img src="https://img.shields.io/badge/Descargar_Linux-x86__64-F59E0B?style=for-the-badge&logo=linux&logoColor=white" alt="Descargar para Linux (x86_64)" />
+    <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/RocaBuzon_amd64.deb">
+      <img src="https://img.shields.io/badge/Linux_Ubuntu/Debian-.deb-E95420?style=for-the-badge&logo=ubuntu&logoColor=white" alt="Descargar .deb para Ubuntu/Debian" />
+    </a>
+    &nbsp;
+    <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/RocaBuzon-x86_64.AppImage">
+      <img src="https://img.shields.io/badge/Linux_Universal-.AppImage-F59E0B?style=for-the-badge&logo=linux&logoColor=white" alt="Descargar AppImage para Linux" />
     </a>
     &nbsp;
     <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/RocaBuzon.apk">
@@ -22,7 +26,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/RocamanMC/RocaBuzon/releases">Ver todas las releases</a>
+    <sub>También disponible el <a href="https://github.com/RocamanMC/RocaBuzon/releases/latest/download/RocaBuzon-linux-x86_64">binario portable Linux (x86_64)</a> · <a href="https://github.com/RocamanMC/RocaBuzon/releases">Ver todas las releases</a></sub>
   </p>
 </div>
 
@@ -57,7 +61,7 @@
 - **Grupos y seguridad (VLAN + PIN):** agrupa destinatarios con entrega independiente por persona, protege tu red con Subred/VLAN + PIN (hash SHA-256) y aviso al cerrar si hay envíos pendientes.
 - **Personalización:** 4 temas visuales (**Turquesa**, **Ámbar**, **Azul** y **Esmeralda**), 24 iconos diferentes, nombres personalizados y filtros por dispositivo y estado.
 - **Integridad y bajo consumo:** streaming TCP (`42778`) con verificación **SHA-256**, confirmación **ACK**, progreso real y botones **Cancelar / Reintentar**.
-- **Actualizaciones:** comprobador automático en Windows (GitHub Releases) y soporte **RocaStore** en Android.
+- **Actualizaciones:** actualización automática en **1 clic** desde Windows y binario portable Linux (GitHub Releases), y soporte **RocaStore** en Android.
 
 ## Puertos usados
 
@@ -66,16 +70,31 @@
 | UDP | `42777` | Descubrimiento automático en LAN |
 | TCP | `42778` | Transferencia de archivos/mensajes y ACK |
 
-> En Windows, la primera vez que lo abras pulsa **Permitir acceso** en **Red privada** en el Firewall de Windows.
+> **Windows SmartScreen:** Al ser una app independiente sin certificado de firma de pago, la primera vez Windows puede mostrar *"Windows protegió su PC"*. Pulsa **Más información → Ejecutar de todas formas**.
+>
+> **Firewall de Windows:** la primera vez que la abras pulsa **Permitir acceso** en **Red privada**.
 
-## Cómo ejecutar en Linux
+## Cómo instalar o ejecutar en Linux
 
-El binario **`RocaBuzon-linux-x86_64`** es portable (64 bits `x86_64`) y funciona en **Ubuntu 22.04/24.04+**, **Linux Mint**, **Pop!_OS**, **Debian 12+**, **Fedora**, **Arch**, etc. *(no compatible con ARM64/Raspberry Pi)*.
+Todos los paquetes son para **64 bits (`x86_64` / `amd64`)** y funcionan en **Ubuntu 22.04/24.04+**, **Linux Mint**, **Pop!_OS**, **Debian 12+**, **Fedora**, **Arch**, etc. *(no compatible con ARM64/Raspberry Pi)*.
 
-```bash
-chmod +x RocaBuzon-linux-x86_64
-./RocaBuzon-linux-x86_64
-```
+- **Opción 1 — Instalador `.deb` (recomendado en Ubuntu / Debian / Mint / Pop!_OS):**
+  ```bash
+  sudo apt install ./RocaBuzon_amd64.deb
+  ```
+  Añade el icono y el acceso directo al menú de aplicaciones.
+
+- **Opción 2 — `.AppImage` (universal):**
+  ```bash
+  chmod +x RocaBuzon-x86_64.AppImage
+  ./RocaBuzon-x86_64.AppImage
+  ```
+
+- **Opción 3 — Binario portable:**
+  ```bash
+  chmod +x RocaBuzon-linux-x86_64
+  ./RocaBuzon-linux-x86_64
+  ```
 
 - **Dependencias recomendadas** (suelen venir ya instaladas): `libnotify-bin` (para notificaciones), `xdg-utils` (para abrir archivos/enlaces) y drivers gráficos con soporte **Vulkan / Wayland / X11**.
 - **Si usas Firewall (`ufw`)**:

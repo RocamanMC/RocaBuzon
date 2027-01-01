@@ -18,6 +18,7 @@ pub struct CoreInner {
     pub store: LocalStore,
     pub snapshot: AppSnapshot,
     pub cancelled_items: HashSet<String>,
+    pub event_tx: Option<mpsc::UnboundedSender<NetEvent>>,
 }
 
 impl SharedCore {
@@ -81,6 +82,7 @@ impl SharedCore {
                 store,
                 snapshot,
                 cancelled_items: HashSet::new(),
+                event_tx: None,
             })),
             net_tx,
         })
@@ -418,6 +420,122 @@ impl SharedCore {
         Ok(())
     }
 
+    pub fn start_self_update(&self) {
+        let (download_url, asset_size, version, event_tx) = {
+            let mut g = self.inner.lock().unwrap();
+            let Some(upd) = g.snapshot.update_available.as_mut() else {
+                return;
+            };
+            if upd.downloading {
+                return;
+            }
+            let Some(dl) = upd.download_url.clone() else {
+                return;
+            };
+            upd.downloading = true;
+            upd.error = None;
+            let ver = upd.version.clone();
+            let sz = upd.asset_size;
+            g.snapshot.last_event = Some(format!("Descargando actualización v{ver}…"));
+            (dl, sz, ver, g.event_tx.clone())
+        };
+        if let Some(tx) = &event_tx {
+            let _ = tx.send(NetEvent::SnapshotUpdated(format!(
+                "Descargando v{version}…"
+            )));
+        }
+
+        let inner = Arc::clone(&self.inner);
+        let _ = std::thread::Builder::new()
+            .name("rocabuzon-self-update".to_string())
+            .spawn(move || {
+                let fail = |msg: String| {
+                    if let Ok(mut g) = inner.lock() {
+                        if let Some(upd) = g.snapshot.update_available.as_mut() {
+                            upd.downloading = false;
+                            upd.error = Some(msg.clone());
+                        }
+                        g.snapshot.last_event = Some(format!("Error al actualizar: {msg}"));
+                    }
+                    if let Some(tx) = &event_tx {
+                        let _ = tx.send(NetEvent::SnapshotUpdated(msg));
+                    }
+                };
+
+                let Ok(current_exe) = std::env::current_exe() else {
+                    fail("No se pudo localizar el ejecutable actual".to_string());
+                    return;
+                };
+                let Some(parent_dir) = current_exe.parent() else {
+                    fail("Ruta de instalación no válida".to_string());
+                    return;
+                };
+                let tmp_path = parent_dir.join(if cfg!(target_os = "windows") {
+                    "RocaBuzon.update.tmp.exe"
+                } else {
+                    "RocaBuzon.update.tmp"
+                });
+                let _ = std::fs::remove_file(&tmp_path);
+
+                let mut cmd = std::process::Command::new("curl");
+                cmd.args([
+                    "-fSL",
+                    "--connect-timeout",
+                    "10",
+                    "--max-time",
+                    "180",
+                    "-H",
+                    "User-Agent: RocaBuzon",
+                    "-o",
+                ]);
+                cmd.arg(&tmp_path);
+                cmd.arg(&download_url);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+
+                let output = match cmd.output() {
+                    Ok(o) => o,
+                    Err(e) => {
+                        fail(format!("No se pudo ejecutar curl: {e}"));
+                        return;
+                    }
+                };
+                if !output.status.success() {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    fail("Falló la descarga (sin conexión o sin permisos en la carpeta)".to_string());
+                    return;
+                }
+
+                let bytes_len = std::fs::metadata(&tmp_path).map(|m| m.len()).unwrap_or(0);
+                if bytes_len < 100_000 {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    fail("Archivo descargado incompleto o inválido".to_string());
+                    return;
+                }
+                if let Some(expected) = asset_size {
+                    if expected > 0 && bytes_len != expected {
+                        let _ = std::fs::remove_file(&tmp_path);
+                        fail("El tamaño descargado no coincide con el release".to_string());
+                        return;
+                    }
+                }
+                if let Err(err) = verify_downloaded_binary(&tmp_path) {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    fail(err);
+                    return;
+                }
+
+                if let Err(err) = apply_self_update_and_relaunch(&tmp_path, &current_exe) {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    fail(err);
+                }
+            });
+    }
+
     pub fn clear_history(&self) -> Result<usize> {
         let mut g = self.inner.lock().unwrap();
         let before = g.snapshot.items.len();
@@ -607,6 +725,9 @@ pub fn spawn_update_checker(
     inner: Arc<Mutex<CoreInner>>,
     event_tx: mpsc::UnboundedSender<NetEvent>,
 ) {
+    if let Ok(mut g) = inner.lock() {
+        g.event_tx = Some(event_tx.clone());
+    }
     let _ = std::thread::Builder::new()
         .name("rocabuzon-updater".to_string())
         .spawn(move || {
@@ -642,6 +763,27 @@ pub fn spawn_update_checker(
                 .and_then(|v| v.as_str())
                 .unwrap_or("https://github.com/RocamanMC/RocaBuzon/releases/latest")
                 .to_string();
+            let target_asset_name = if cfg!(target_os = "windows") {
+                Some("RocaBuzon.exe")
+            } else if cfg!(target_os = "linux") {
+                Some("RocaBuzon-linux-x86_64")
+            } else {
+                None
+            };
+            let (download_url, asset_size) = target_asset_name
+                .and_then(|want| {
+                    val.get("assets")?.as_array()?.iter().find_map(|asset| {
+                        let name = asset.get("name")?.as_str()?;
+                        if name == want {
+                            let dl = asset.get("browser_download_url")?.as_str()?.to_string();
+                            let sz = asset.get("size").and_then(|v| v.as_u64());
+                            Some((Some(dl), sz))
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .unwrap_or((None, None));
             let current = env!("CARGO_PKG_VERSION");
             if is_newer_version(current, tag) {
                 let clean = tag.trim_start_matches(['v', 'V']).to_string();
@@ -650,12 +792,91 @@ pub fn spawn_update_checker(
                     g.snapshot.update_available = Some(UpdateInfo {
                         version: clean,
                         url,
+                        download_url,
+                        asset_size,
+                        downloading: false,
+                        error: None,
                     });
                     g.snapshot.last_event = Some(notice.clone());
                 }
                 let _ = event_tx.send(NetEvent::SnapshotUpdated(notice));
             }
         });
+}
+
+fn verify_downloaded_binary(path: &std::path::Path) -> Result<(), String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| format!("Error leyendo descarga: {e}"))?;
+    let mut magic = [0u8; 4];
+    let n = f
+        .read(&mut magic)
+        .map_err(|e| format!("Error verificando binario: {e}"))?;
+    #[cfg(target_os = "windows")]
+    if n < 2 || &magic[..2] != b"MZ" {
+        return Err("El archivo descargado no es un ejecutable Windows válido".to_string());
+    }
+    #[cfg(target_os = "linux")]
+    if n < 4 || &magic[..4] != b"\x7fELF" {
+        return Err("El archivo descargado no es un binario Linux válido".to_string());
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    let _ = (n, magic);
+    Ok(())
+}
+
+fn apply_self_update_and_relaunch(
+    tmp_path: &std::path::Path,
+    current_exe: &std::path::Path,
+) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let pid = std::process::id();
+        let esc = |p: &std::path::Path| p.to_string_lossy().replace('\'', "''");
+        let tmp_s = esc(tmp_path);
+        let exe_s = esc(current_exe);
+        let ps = format!(
+            "for ($i = 0; $i -lt 75; $i++) {{ \
+                if (-not (Get-Process -Id {pid} -ErrorAction SilentlyContinue)) {{ break }} \
+                Start-Sleep -Milliseconds 200 \
+             }} \
+             $ok = $false; \
+             for ($j = 0; $j -lt 15; $j++) {{ \
+                try {{ Move-Item -Force -LiteralPath '{tmp_s}' -Destination '{exe_s}' -ErrorAction Stop; $ok = $true; break }} \
+                catch {{ Start-Sleep -Milliseconds 250 }} \
+             }} \
+             if ($ok) {{ Start-Process -FilePath '{exe_s}' }}"
+        );
+        std::process::Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("No se pudo lanzar el actualizador: {e}"))?;
+        crate::tray::remove_tray();
+        std::process::exit(0);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(tmp_path, perms)
+            .map_err(|e| format!("No se pudieron asignar permisos: {e}"))?;
+        std::fs::rename(tmp_path, current_exe).map_err(|_| {
+            "Sin permisos para reemplazar el binario (usa .deb o descarga manual)".to_string()
+        })?;
+        std::process::Command::new("sh")
+            .args(["-c", "sleep 0.5; exec \"$1\"", "_"])
+            .arg(current_exe)
+            .spawn()
+            .map_err(|e| format!("No se pudo reiniciar RocaBuzon: {e}"))?;
+        std::process::exit(0);
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (tmp_path, current_exe);
+        Err("Auto-actualización no soportada en este sistema".to_string())
+    }
 }
 
 fn parse_semver(s: &str) -> (u32, u32, u32) {
@@ -689,4 +910,27 @@ pub fn detect_tailscale_ip() -> Option<String> {
         .map(str::trim)
         .find(|line| crate::model::is_tailscale_ip(line))
         .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_works() {
+        assert!(is_newer_version("1.9.1", "v1.9.2"));
+        assert!(is_newer_version("1.9.1", "1.10.0"));
+        assert!(is_newer_version("1.9.1", "2.0.0"));
+        assert!(!is_newer_version("1.9.2", "v1.9.2"));
+        assert!(!is_newer_version("1.9.2", "v1.9.1"));
+        assert!(!is_newer_version("2.0.0", "1.99.99"));
+    }
+
+    #[test]
+    fn verify_downloaded_binary_rejects_non_executable() {
+        let tmp = std::env::temp_dir().join("rocabuzon_test_bad_bin.tmp");
+        std::fs::write(&tmp, b"<html>not a binary</html>").unwrap();
+        assert!(verify_downloaded_binary(&tmp).is_err());
+        let _ = std::fs::remove_file(&tmp);
+    }
 }

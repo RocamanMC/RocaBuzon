@@ -1805,45 +1805,140 @@ impl RocaBuzonApp {
                     })
                     .when_some(self.snapshot.update_available.clone(), |d, upd| {
                         let url = upd.url.clone();
+                        let url_manual = upd.url.clone();
                         let ver = upd.version.clone();
+                        let has_direct = upd.download_url.is_some();
+                        let downloading = upd.downloading;
+                        let err_msg = upd.error.clone();
                         d.child(
                             div()
                                 .w_full()
                                 .px_3()
                                 .py_2()
                                 .rounded_md()
-                                .bg(rgb(th.accent_soft))
+                                .bg(rgb(if err_msg.is_some() {
+                                    th.rose_dark
+                                } else {
+                                    th.accent_soft
+                                }))
                                 .border_1()
-                                .border_color(rgb(th.accent))
+                                .border_color(rgb(if err_msg.is_some() {
+                                    th.rose
+                                } else {
+                                    th.accent
+                                }))
                                 .flex()
                                 .items_center()
                                 .justify_between()
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_xs()
-                                        .text_color(rgb(th.text_primary))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .child(format!(
-                                            "Nueva versión disponible: RocaBuzon v{ver}"
-                                        )),
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_0p5()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(th.text_primary))
+                                                .font_weight(gpui::FontWeight::MEDIUM)
+                                                .child(if downloading {
+                                                    format!("Descargando RocaBuzon v{ver}…")
+                                                } else {
+                                                    format!(
+                                                        "Nueva versión disponible: RocaBuzon v{ver}"
+                                                    )
+                                                }),
+                                        )
+                                        .when_some(err_msg, |col, err| {
+                                            col.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(rgb(th.rose))
+                                                    .child(err),
+                                            )
+                                        }),
                                 )
                                 .child(
                                     div()
-                                        .id("btn-open-update")
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .bg(rgb(th.accent))
-                                        .text_xs()
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(rgb(th.accent_fg))
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(rgb(th.accent_hover)))
-                                        .on_click(move |_, _, _| {
-                                            open_url_in_browser(&url);
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .flex_shrink_0()
+                                        .when(has_direct, |row| {
+                                            row.child(
+                                                div()
+                                                    .id("btn-self-update")
+                                                    .px_2p5()
+                                                    .py_1()
+                                                    .rounded_md()
+                                                    .bg(rgb(if downloading {
+                                                        th.bg_card_hover
+                                                    } else {
+                                                        th.accent
+                                                    }))
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(if downloading {
+                                                        th.text_muted
+                                                    } else {
+                                                        th.accent_fg
+                                                    }))
+                                                    .when(!downloading, |btn| {
+                                                        btn.cursor_pointer()
+                                                            .hover(|s| s.bg(rgb(th.accent_hover)))
+                                                            .on_click(cx.listener(
+                                                                |this, _, _, cx| {
+                                                                    this.core.start_self_update();
+                                                                    this.refresh(cx);
+                                                                },
+                                                            ))
+                                                    })
+                                                    .child(if downloading {
+                                                        "Actualizando…"
+                                                    } else {
+                                                        "Actualizar ahora"
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("btn-open-update")
+                                                    .px_2()
+                                                    .py_1()
+                                                    .rounded_md()
+                                                    .bg(rgb(th.bg_card_hover))
+                                                    .border_1()
+                                                    .border_color(rgb(th.border))
+                                                    .text_xs()
+                                                    .text_color(rgb(th.text_secondary))
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgb(th.border)))
+                                                    .on_click(move |_, _, _| {
+                                                        open_url_in_browser(&url_manual);
+                                                    })
+                                                    .child("GitHub"),
+                                            )
                                         })
-                                        .child("Descargar"),
+                                        .when(!has_direct, |row| {
+                                            row.child(
+                                                div()
+                                                    .id("btn-open-update-fallback")
+                                                    .px_2p5()
+                                                    .py_1()
+                                                    .rounded_md()
+                                                    .bg(rgb(th.accent))
+                                                    .text_xs()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(rgb(th.accent_fg))
+                                                    .cursor_pointer()
+                                                    .hover(|s| s.bg(rgb(th.accent_hover)))
+                                                    .on_click(move |_, _, _| {
+                                                        open_url_in_browser(&url);
+                                                    })
+                                                    .child("Descargar"),
+                                            )
+                                        }),
                                 ),
                         )
                     })

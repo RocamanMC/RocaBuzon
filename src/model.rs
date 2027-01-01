@@ -496,6 +496,10 @@ pub struct TransferProgress {
 pub struct UpdateInfo {
     pub version: String,
     pub url: String,
+    pub download_url: Option<String>,
+    pub asset_size: Option<u64>,
+    pub downloading: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
